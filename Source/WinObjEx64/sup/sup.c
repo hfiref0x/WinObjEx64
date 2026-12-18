@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        16 Nov 2026
+*  DATE:        18 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -285,7 +285,10 @@ UINT supGetDPIValue(
     UINT uDpi = DefaultSystemDpi;
     DPI_AWARENESS dpiAwareness;
 
-    if (g_NtBuildNumber >= NT_WIN10_REDSTONE1) {
+    if (g_NtBuildNumber >= NT_WIN10_REDSTONE1 &&
+        g_ExtApiSet.GetThreadDpiAwarenessContext &&
+        g_ExtApiSet.GetAwarenessFromDpiAwarenessContext)
+    {
 
         dpiAwareness = g_ExtApiSet.GetAwarenessFromDpiAwarenessContext(
             g_ExtApiSet.GetThreadDpiAwarenessContext());
@@ -294,12 +297,14 @@ UINT supGetDPIValue(
 
             // Scale the window to the system DPI
         case DPI_AWARENESS_SYSTEM_AWARE:
-            uDpi = g_ExtApiSet.GetDpiForSystem();
+            if (g_ExtApiSet.GetDpiForSystem)
+                uDpi = g_ExtApiSet.GetDpiForSystem();
             break;
 
             // Scale the window to the monitor DPI
         case DPI_AWARENESS_PER_MONITOR_AWARE:
-            if (hWnd) uDpi = g_ExtApiSet.GetDpiForWindow(hWnd);
+            if (hWnd && g_ExtApiSet.GetDpiForWindow)
+                uDpi = g_ExtApiSet.GetDpiForWindow(hWnd);
             break;
         }
 
@@ -2636,7 +2641,7 @@ BOOL supQueryDriverDescription(
     WCHAR   szBuffer[MAX_PATH + 1];
     WCHAR   szImagePath[MAX_PATH + 1];
 
-    LPTRANSLATE	                  lpTranslate = NULL;
+    LPTRANSLATE                   lpTranslate = NULL;
     LPENUM_SERVICE_STATUS_PROCESS pInfo = NULL;
 
     bResult = FALSE;
@@ -6833,144 +6838,6 @@ BOOLEAN supLoadIconForObjectType(
     return FALSE;
 }
 
-typedef struct _REGSTACK_ENTRY {
-    WCHAR SubKey[MAX_PATH + 1];
-} REGSTACK_ENTRY, * PREGSTACK_ENTRY;
-
-/*
-* supxDeleteKeyTreeWorker
-*
-* Purpose:
-*
-* Delete key and it subkeys/values.
-*
-*/
-BOOL supxDeleteKeyTreeWorker(
-    _In_ HKEY hKeyRoot,
-    _In_ LPWSTR lpSubKey
-)
-{
-    HKEY hKey;
-    LONG lResult;
-    DWORD dwSize;
-    FILETIME ftWrite;
-    WCHAR szName[MAX_PATH + 1];
-    WCHAR workingPath[MAX_PATH * 2];
-    USHORT depthStack[256]; // depth (path length in WCHARs, excluding terminator)
-    INT sp = -1;
-    SIZE_T baseLen, curLen;
-    SIZE_T nameLen;
-    BOOL hasTrailingSlash;
-    PWCHAR p;
-
-    if (lpSubKey == NULL || lpSubKey[0] == 0)
-        return FALSE;
-
-    RtlSecureZeroMemory(depthStack, sizeof(depthStack));
-    _strncpy(workingPath, RTL_NUMBER_OF(workingPath), lpSubKey, RTL_NUMBER_OF(workingPath) - 1);
-
-    //
-    // Try fast delete first.
-    //
-    lResult = RegDeleteKey(hKeyRoot, workingPath);
-    if (lResult == ERROR_SUCCESS || lResult == ERROR_FILE_NOT_FOUND)
-        return TRUE;
-
-    lResult = RegOpenKeyEx(hKeyRoot, workingPath, 0, KEY_READ, &hKey);
-    if (lResult != ERROR_SUCCESS) {
-        if (lResult == ERROR_FILE_NOT_FOUND)
-            return TRUE;
-        return FALSE;
-    }
-    RegCloseKey(hKey);
-
-    //
-    // Normalize base path: remove trailing backslashes (keep root form if any).
-    //
-    baseLen = _strlen(workingPath);
-    while (baseLen > 0 && workingPath[baseLen - 1] == L'\\') {
-        workingPath[baseLen - 1] = 0;
-        baseLen--;
-    }
-    if (baseLen == 0)
-        return FALSE;
-
-    ++sp;
-    depthStack[sp] = (USHORT)baseLen;
-
-    while (sp >= 0) {
-
-        curLen = depthStack[sp];
-        workingPath[curLen] = 0;
-
-        lResult = RegOpenKeyEx(hKeyRoot, workingPath, 0, KEY_READ, &hKey);
-        if (lResult != ERROR_SUCCESS) {
-            if (lResult == ERROR_FILE_NOT_FOUND) {
-                sp--;
-                continue;
-            }
-            return FALSE;
-        }
-
-        dwSize = MAX_PATH;
-        lResult = RegEnumKeyEx(hKey, 0, szName, &dwSize, NULL, NULL, NULL, &ftWrite);
-
-        if (lResult == ERROR_NO_MORE_ITEMS) {
-
-            RegCloseKey(hKey);
-            lResult = RegDeleteKey(hKeyRoot, workingPath);
-            if (lResult != ERROR_SUCCESS && lResult != ERROR_FILE_NOT_FOUND)
-                return FALSE;
-            sp--;
-            continue;
-        }
-
-        if (lResult != ERROR_SUCCESS) {
-            RegCloseKey(hKey);
-            return FALSE;
-        }
-
-        RegCloseKey(hKey);
-
-        //
-        // Append child: workingPath + '\' + child + '\'.
-        //
-        nameLen = dwSize;
-        hasTrailingSlash = (curLen > 0 && workingPath[curLen - 1] == L'\\');
-
-        //
-        // Ensure capacity: base + optional '\' + name + optional '\' + 0.
-        //
-        if (curLen + (hasTrailingSlash ? 0 : 1) + nameLen + 1 + 1 >= RTL_NUMBER_OF(workingPath))
-            return FALSE;
-
-        p = workingPath + curLen;
-        if (!hasTrailingSlash) {
-            *p++ = L'\\';
-            curLen++;
-        }
-
-        _strncpy(p, RTL_NUMBER_OF(workingPath) - curLen, szName, nameLen);
-        p[nameLen] = 0;
-        curLen += nameLen;
-
-        //
-        // Add trailing backslash to simplify appending next level.
-        //
-        p = workingPath + curLen;
-        *p++ = L'\\';
-        *p = 0;
-        curLen++;
-
-        if (++sp >= (INT)RTL_NUMBER_OF(depthStack))
-            return FALSE;
-
-        depthStack[sp] = (USHORT)curLen;
-    }
-
-    return TRUE;
-}
-
 /*
 * supRegDeleteKeyTree
 *
@@ -6978,24 +6845,35 @@ BOOL supxDeleteKeyTreeWorker(
 *
 * Delete key and all it subkeys/values.
 *
-* Remark:
-*
-* SubKey should not be longer than 260 chars.
-*
 */
 BOOL supRegDeleteKeyTree(
     _In_ HKEY hKeyRoot,
     _In_ LPCWSTR lpSubKey)
 {
-    WCHAR szKeyName[MAX_PATH * 2];
+    LSTATUS result;
+    CONST SIZE_T maxLen = MAX_PATH * 2;
+    SIZE_T length;
 
-    if (lpSubKey == NULL)
+    if (lpSubKey == NULL) {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
 
-    RtlSecureZeroMemory(szKeyName, sizeof(szKeyName));
-    _strncpy(szKeyName, RTL_NUMBER_OF(szKeyName), lpSubKey, RTL_NUMBER_OF(szKeyName) - 1);
+    length = _strlen(lpSubKey);
+    if (length >= maxLen || length == 0) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
 
-    return supxDeleteKeyTreeWorker(hKeyRoot, szKeyName);
+    result = RegDeleteTree(hKeyRoot, lpSubKey);
+    if (result == ERROR_SUCCESS)
+        result = RegDeleteKey(hKeyRoot, lpSubKey);
+
+    if (result == ERROR_FILE_NOT_FOUND)
+        result = ERROR_SUCCESS;
+
+    SetLastError((DWORD)result);
+    return result == ERROR_SUCCESS;
 }
 
 /*
@@ -8556,15 +8434,17 @@ BOOLEAN supIsValidImage(
 */
 NTSTATUS supxCreateDriverEntry(
     _In_opt_ LPCWSTR DriverPath,
-    _In_ LPCWSTR KeyName
+    _In_ LPCWSTR KeyName,
+    _Out_ BOOL* pbCreatedByUs
 )
 {
     NTSTATUS status = STATUS_UNSUCCESSFUL;
-    DWORD dwData, dwResult;
+    DWORD dwData, dwResult, dwDisposition = 0;
     HKEY keyHandle = NULL;
     UNICODE_STRING driverImagePath;
 
     RtlInitEmptyUnicodeString(&driverImagePath, NULL, 0);
+    *pbCreatedByUs = FALSE;
 
     if (DriverPath) {
         if (!RtlDosPathNameToNtPathName_U(DriverPath,
@@ -8584,12 +8464,13 @@ NTSTATUS supxCreateDriverEntry(
         KEY_ALL_ACCESS,
         NULL,
         &keyHandle,
-        NULL))
+        &dwDisposition))
     {
         status = STATUS_ACCESS_DENIED;
         goto Cleanup;
     }
 
+    *pbCreatedByUs = (dwDisposition == REG_CREATED_NEW_KEY);
     dwResult = ERROR_SUCCESS;
 
     do {
@@ -8656,7 +8537,7 @@ Cleanup:
 }
 
 /*
-* supLoadDriverEx
+* supLoadDriver
 *
 * Purpose:
 *
@@ -8666,7 +8547,7 @@ Cleanup:
 * SE_LOAD_DRIVER_PRIVILEGE is required to be assigned and enabled.
 *
 */
-NTSTATUS supLoadDriverEx(
+NTSTATUS supLoadDriver(
     _In_ LPCWSTR DriverName,
     _In_ LPCWSTR DriverPath,
     _In_ BOOLEAN UnloadPreviousInstance,
@@ -8674,7 +8555,7 @@ NTSTATUS supLoadDriverEx(
     _In_opt_ PVOID CallbackParam
 )
 {
-    BOOLEAN restorePrivilege = FALSE;
+    BOOL createdByUs = FALSE;
     ULONG returnLength;
     SIZE_T keyOffset;
     HANDLE tokenHandle = NULL;
@@ -8701,17 +8582,23 @@ NTSTATUS supLoadDriverEx(
     }
 
     status = supxCreateDriverEntry(DriverPath,
-        &szBuffer[keyOffset]);
+        &szBuffer[keyOffset], &createdByUs);
 
-    if (!NT_SUCCESS(status))
+    if (!NT_SUCCESS(status)) {
+        if (createdByUs)
+            supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
         return status;
+    }
 
     RtlInitUnicodeString(&driverServiceName, szBuffer);
 
     if (Callback) {
         status = Callback(&driverServiceName, CallbackParam);
-        if (!NT_SUCCESS(status))
+        if (!NT_SUCCESS(status)) {
+            if (createdByUs)
+                supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
             return status;
+        }
     }
 
     status = NtOpenProcessToken(
@@ -8729,8 +8616,6 @@ NTSTATUS supLoadDriverEx(
             &returnLength);
 
         if (NT_SUCCESS(status)) {
-
-            restorePrivilege = TRUE;
 
             status = NtLoadDriver(&driverServiceName);
 
@@ -8761,35 +8646,15 @@ NTSTATUS supLoadDriverEx(
 
         NtClose(tokenHandle);
     }
-    else {
-        status = STATUS_PRIVILEGE_NOT_HELD;
+
+    // Cleanup stale registry entry when load ultimately fails,
+    // but only if we are the ones who created it.
+    if (!NT_SUCCESS(status)) {
+        if (createdByUs)
+            supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
     }
 
     return status;
-}
-
-/*
-* supLoadDriver
-*
-* Purpose:
-*
-* Install driver and load it.
-*
-* N.B.
-* SE_LOAD_DRIVER_PRIVILEGE is required to be assigned and enabled.
-*
-*/
-NTSTATUS supLoadDriver(
-    _In_ LPCWSTR DriverName,
-    _In_ LPCWSTR DriverPath,
-    _In_ BOOLEAN UnloadPreviousInstance
-)
-{
-    return supLoadDriverEx(DriverName,
-        DriverPath,
-        UnloadPreviousInstance,
-        NULL,
-        NULL);
 }
 
 /*
@@ -8808,6 +8673,7 @@ NTSTATUS supUnloadDriver(
     _In_ BOOLEAN fRemove
 )
 {
+    BOOL createdByUs = FALSE;
     NTSTATUS status;
     ULONG returnLength = 0;
     SIZE_T keyOffset;
@@ -8815,6 +8681,9 @@ NTSTATUS supUnloadDriver(
     UNICODE_STRING driverServiceName;
     TOKEN_PRIVILEGES oldState;
     WCHAR szBuffer[MAX_PATH + 1];
+
+    if (DriverName == NULL)
+        return STATUS_INVALID_PARAMETER_1;
 
     RtlSecureZeroMemory(szBuffer, sizeof(szBuffer));
 
@@ -8829,10 +8698,16 @@ NTSTATUS supUnloadDriver(
     keyOffset = RTL_NUMBER_OF(NT_REG_PREP);
 
     status = supxCreateDriverEntry(NULL,
-        &szBuffer[keyOffset]);
+        &szBuffer[keyOffset], &createdByUs);
 
-    if (!NT_SUCCESS(status))
+    if (!NT_SUCCESS(status)) {
+        //
+        // On failure remove only if we created it.
+        //
+        if (createdByUs)
+            supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
         return status;
+    }
 
     status = NtOpenProcessToken(
         NtCurrentProcess(),
@@ -8864,11 +8739,11 @@ NTSTATUS supUnloadDriver(
 
         NtClose(tokenHandle);
     }
-    else {
-        status = STATUS_PRIVILEGE_NOT_HELD;
-    }
 
     if (NT_SUCCESS(status)) {
+        //
+        // Remove always when requested.
+        //
         if (fRemove)
             supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
     }

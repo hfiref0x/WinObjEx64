@@ -307,8 +307,8 @@ VOID DriverSetInfo(
                             }
 
                             RtlSecureZeroMemory(&szBuffer, sizeof(szBuffer));
-                            //maximum bytes that can be copied is sizeof(szBuffer)
-                            _strncpy(szBuffer, sizeof(szBuffer), &psci->lpDependencies[nStart], nEnd);
+                            //maximum characters that can be copied is RTL_NUMBER_OF(szBuffer)
+                            _strncpy(szBuffer, RTL_NUMBER_OF(szBuffer), &psci->lpDependencies[nStart], nEnd);
 
                             //check if dependency is a group (has "+" before name)
                             fGroup = (szBuffer[0] == SC_GROUP_IDENTIFIER);
@@ -360,7 +360,7 @@ VOID DriverSetInfo(
                             &bytesNeeded,
                             &dwServices);
 
-                        if (bRet && (GetLastError() == ERROR_MORE_DATA)) {
+                        if (!bRet && (GetLastError() == ERROR_MORE_DATA)) {
                             //more memory needed for enum
                             supHeapFree(lpDependencies);
                             dwServices = 0;

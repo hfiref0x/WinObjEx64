@@ -1,12 +1,12 @@
 /*******************************************************************************
 *
-*  (C) COPYRIGHT AUTHORS, 2019 - 2025
+*  (C) COPYRIGHT AUTHORS, 2019 - 2026
 *
 *  TITLE:       PROPTOKEN.C
 *
-*  VERSION:     2.09
+*  VERSION:     2.12
 *
-*  DATE:        21 Aug 2025
+*  DATE:        18 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -399,10 +399,12 @@ VOID TokenPageListInfo(
         //
         pTokenIntegrity = (PTOKEN_MANDATORY_LABEL)supGetTokenInfo(TokenHandle, TokenIntegrityLevel, NULL);
         if (pTokenIntegrity) {
-            i = *RtlSubAuthoritySid(pTokenIntegrity->Label.Sid,
-                (DWORD)(UCHAR)(*RtlSubAuthorityCountSid(pTokenIntegrity->Label.Sid) - 1));
-            ElementName = supIntegrityToString(i);
-            SetDlgItemText(hwndDlg, IDC_TOKEN_INTEGRITYLEVEL, ElementName);
+            if (*RtlSubAuthorityCountSid(pTokenIntegrity->Label.Sid) >= 1) {
+                i = *RtlSubAuthoritySid(pTokenIntegrity->Label.Sid,
+                    (DWORD)(UCHAR)(*RtlSubAuthorityCountSid(pTokenIntegrity->Label.Sid) - 1));
+                ElementName = supIntegrityToString(i);
+                SetDlgItemText(hwndDlg, IDC_TOKEN_INTEGRITYLEVEL, ElementName);
+            }
             supHeapFree(pTokenIntegrity);
         }
 

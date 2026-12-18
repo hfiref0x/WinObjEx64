@@ -4,9 +4,9 @@
 *
 *  TITLE:       PROPBASIC.C
 *
-*  VERSION:     2.11
+*  VERSION:     2.12
 *
-*  DATE:        11 Jun 2026
+*  DATE:        18 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -738,7 +738,7 @@ PROP_QUERY_INFORMATION_ROUTINE(propBasicQuerySemaphore)
     NTSTATUS  status;
     ULONG     bytesNeeded;
     HANDLE    hObject = NULL;
-    WCHAR	  szBuffer[64];
+    WCHAR     szBuffer[64];
 
     SEMAPHORE_BASIC_INFORMATION sbi;
 
@@ -932,7 +932,7 @@ PROP_QUERY_INFORMATION_ROUTINE(propBasicQueryEvent)
     ULONG    bytesNeeded;
     HANDLE   hObject = NULL;
     LPWSTR   lpInfo;
-    EVENT_BASIC_INFORMATION	ebi;
+    EVENT_BASIC_INFORMATION ebi;
 
     SetDlgItemText(hwndDlg, ID_EVENTTYPE, T_CannotQuery);
     SetDlgItemText(hwndDlg, ID_EVENTSTATE, T_CannotQuery);
@@ -1323,7 +1323,7 @@ PROP_QUERY_INFORMATION_ROUTINE(propBasicQuerySection)
                     EnumChildWindows(hwndDlg, supCallbackShowChildWindow, (LPARAM)&ChildWndData);
                 }
 
-                //Entry			
+                //Entry
                 szBuffer[0] = 0;
                 RtlStringCchPrintfSecure(szBuffer,
                     MAX_PATH,
@@ -1350,11 +1350,11 @@ PROP_QUERY_INFORMATION_ROUTINE(propBasicQuerySection)
 
                 SetDlgItemText(hwndDlg, ID_IMAGE_STACKCOMMIT, szBuffer);
 
-                //Executable			
+                //Executable
                 SetDlgItemText(hwndDlg, ID_IMAGE_EXECUTABLE,
                     (sii.ImageContainsCode) ? TEXT("Yes") : TEXT("No"));
 
-                //Subsystem               
+                //Subsystem  
                 switch (sii.SubSystemType) {
                 case IMAGE_SUBSYSTEM_NATIVE:
                     lpType = TEXT("Native");
@@ -1765,7 +1765,7 @@ PROP_QUERY_INFORMATION_ROUTINE(propBasicQueryProcess)
                         hObject,
                         UserProcessParameters.CommandLine.Buffer,
                         Buffer,
-                        UserProcessParameters.CommandLine.Length,
+                        readBytes,
                         &readBytes)))
                     {
                         SetDlgItemText(hwndDlg, IDC_PROCESS_CMDLINE, (LPCWSTR)Buffer);

@@ -4320,7 +4320,7 @@ PROP_OBJECT_DUMP_ROUTINE(propObDumpAlpcPort)
 */
 PROP_OBJECT_DUMP_ROUTINE(propObDumpCallback)
 {
-    SIZE_T callbacksCount;
+    SIZE_T callbacksCount, guardIter;
     ULONG_PTR listHead;
     LPWSTR objectName;
     HTREEITEM treeRootItem;
@@ -4375,6 +4375,7 @@ PROP_OBJECT_DUMP_ROUTINE(propObDumpCallback)
 
     RtlInitEmptyUnicodeString(&normalizedName, NULL, 0);
     callbacksCount = 0;
+    guardIter = 0;
 
     if (treeRootItem) {
         //
@@ -4391,6 +4392,9 @@ PROP_OBJECT_DUMP_ROUTINE(propObDumpCallback)
         }
 
         while ((ULONG_PTR)listEntry.Flink != listHead) {
+
+            if (++guardIter >= MAX_LIST_ITERATIONS)
+                break;
 
             //
             // Read callback registration data.

@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        04 Oct 2026
+*  DATE:        17 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -132,17 +132,6 @@ typedef NTSTATUS(CALLBACK* POBEX_QUERYCALLBACK_ROUTINE)(
     _In_ LPWSTR CallbackType,                         \
     _In_ ULONG_PTR KernelVariableAddress,             \
     _In_ PRTL_PROCESS_MODULES Modules)
-
-//
-// Generic upper bound to protect against corrupted kernel lists/arrays causing infinite loops.
-//
-#define MAX_LIST_ITERATIONS 0x10000
-
-#define LIST_ITERATION_GUARD(it) \
-    if ((it)++ >= MAX_LIST_ITERATIONS) { \
-        logAdd(EntryTypeWarning, TEXT("List traversal limit reached")); \
-        break; \
-    }
 
 //
 // Returns TRUE if next Flink assigned, FALSE if not in kernel mode address range.
@@ -4094,30 +4083,30 @@ VOID AddObCallbackEntry(
 */
 OBEX_DISPLAYCALLBACK_ROUTINE(DumpObCallbacks)
 {
-    ULONG_PTR ListHead = KernelVariableAddress;
-    SIZE_T GuardIter = 0;
+    ULONG_PTR listHead = KernelVariableAddress;
+    SIZE_T guardIter = 0;
     LPWSTR lpAltitudeBuffer;
-    SIZE_T AltitudeSize = 0;
-    LIST_ENTRY ListEntry;
-    OB_CALLBACK_CONTEXT_BLOCK CallbackEntry;
-    OB_REGISTRATION RegEntry;
-    HTREEITEM RootItem;
+    SIZE_T altitudeSize = 0;
+    LIST_ENTRY listEntry;
+    OB_CALLBACK_CONTEXT_BLOCK callbackEntry;
+    OB_REGISTRATION regEntry;
+    HTREEITEM rootItem;
 
     //
     // Add callback root entry to the treelist.
     //
-    RootItem = AddRootEntryToList(TreeList, CallbackType);
-    if (RootItem == 0)
+    rootItem = AddRootEntryToList(TreeList, CallbackType);
+    if (rootItem == 0)
         return;
 
-    ListEntry.Flink = ListEntry.Blink = NULL;
+    listEntry.Flink = listEntry.Blink = NULL;
 
     //
     // Read head.
     //
     if (!kdReadSystemMemory(
-        ListHead,
-        &ListEntry,
+        listHead,
+        &listEntry,
         sizeof(LIST_ENTRY)))
     {
         return;
@@ -4126,14 +4115,14 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpObCallbacks)
     //
     // Walk list entries.
     //
-    while ((ULONG_PTR)ListEntry.Flink != ListHead) {
-        LIST_ITERATION_GUARD(GuardIter);
+    while ((ULONG_PTR)listEntry.Flink != listHead) {
+        LIST_ITERATION_GUARD(guardIter);
 
         lpAltitudeBuffer = NULL;
-        RtlSecureZeroMemory(&CallbackEntry, sizeof(CallbackEntry));
+        RtlSecureZeroMemory(&callbackEntry, sizeof(callbackEntry));
 
-        if (!kdReadSystemMemory((ULONG_PTR)ListEntry.Flink,
-            &CallbackEntry,
+        if (!kdReadSystemMemory((ULONG_PTR)listEntry.Flink,
+            &callbackEntry,
             sizeof(OB_CALLBACK_CONTEXT_BLOCK)))
         {
             break;
@@ -4142,22 +4131,24 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpObCallbacks)
         //
         // Read Altitude.
         //
-        RtlSecureZeroMemory(&RegEntry, sizeof(RegEntry));
-        if (kdReadSystemMemory((ULONG_PTR)CallbackEntry.Registration,
-            (PVOID)&RegEntry,
+        RtlSecureZeroMemory(&regEntry, sizeof(regEntry));
+        if (kdReadSystemMemory((ULONG_PTR)callbackEntry.Registration,
+            (PVOID)&regEntry,
             sizeof(OB_REGISTRATION)))
         {
-            AltitudeSize = (SIZE_T)RegEntry.Altitude.Length + sizeof(UNICODE_NULL);
-            lpAltitudeBuffer = (LPWSTR)supHeapAlloc(AltitudeSize);
+            altitudeSize = (SIZE_T)regEntry.Altitude.Length + sizeof(UNICODE_NULL);
+            lpAltitudeBuffer = (LPWSTR)supHeapAlloc(altitudeSize);
             if (lpAltitudeBuffer) {
-                if (!kdReadSystemMemory((ULONG_PTR)RegEntry.Altitude.Buffer,
+                if (kdReadSystemMemory((ULONG_PTR)regEntry.Altitude.Buffer,
                     (PVOID)lpAltitudeBuffer,
-                    RegEntry.Altitude.Length))
+                    regEntry.Altitude.Length))
                 {
-                    _strcpy(lpAltitudeBuffer, TEXT("Cannot read altitude"));
+                    lpAltitudeBuffer[regEntry.Altitude.Length / sizeof(WCHAR)] = UNICODE_NULL;
                 }
                 else {
-                    lpAltitudeBuffer[RegEntry.Altitude.Length / sizeof(WCHAR)] = UNICODE_NULL;
+                    supHeapFree(lpAltitudeBuffer);
+                    lpAltitudeBuffer = NULL;
+                    altitudeSize = 0;
                 }
             }
         }
@@ -4165,33 +4156,33 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpObCallbacks)
         //
         // Output PreCallback.
         //
-        if ((ULONG_PTR)CallbackEntry.PreCallback > g_kdctx.SystemRangeStart) {
+        if ((ULONG_PTR)callbackEntry.PreCallback > g_kdctx.SystemRangeStart) {
             AddObCallbackEntry(TreeList,
-                RootItem,
+                rootItem,
                 TEXT("PreCallback"),
-                CallbackEntry.PreCallback,
-                CallbackEntry.Operations,
+                callbackEntry.PreCallback,
+                callbackEntry.Operations,
                 lpAltitudeBuffer,
-                AltitudeSize,
+                altitudeSize,
                 Modules);
         }
 
         //
         // Output PostCallback.
         //
-        if ((ULONG_PTR)CallbackEntry.PostCallback > g_kdctx.SystemRangeStart) {
+        if ((ULONG_PTR)callbackEntry.PostCallback > g_kdctx.SystemRangeStart) {
             AddObCallbackEntry(TreeList,
-                RootItem,
+                rootItem,
                 TEXT("PostCallback"),
-                CallbackEntry.PostCallback,
-                CallbackEntry.Operations,
+                callbackEntry.PostCallback,
+                callbackEntry.Operations,
                 lpAltitudeBuffer,
-                AltitudeSize,
+                altitudeSize,
                 Modules);
         }
 
         if (lpAltitudeBuffer) supHeapFree(lpAltitudeBuffer);
-        if (!SET_NEXT_FLINK_CHECK(ListEntry, CallbackEntry.CallbackListEntry.Flink, "ObCallbacks NULL Flink"))
+        if (!SET_NEXT_FLINK_CHECK(listEntry, callbackEntry.CallbackListEntry.Flink, "ObCallbacks NULL Flink"))
             break;
     }
 }

@@ -4,9 +4,9 @@
 *
 *  TITLE:       PROPSECURITY.C
 *
-*  VERSION:     2.11
+*  VERSION:     2.12
 *
-*  DATE:        12 Jun 2026
+*  DATE:        18 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -713,6 +713,7 @@ HPROPSHEETPAGE propSecurityCreatePage(
 )
 {
     IObjectSecurity* psi;
+    HPROPSHEETPAGE hPage;
 
     if (!propSecurityObjectSupported(Context->ObjectTypeIndex)) {
         return NULL;
@@ -733,5 +734,13 @@ HPROPSHEETPAGE propSecurityCreatePage(
         return NULL;
     }
 
-    return CreateSecurityPage((LPSECURITYINFO)psi); //-V1027
+    hPage = CreateSecurityPage((LPSECURITYINFO)psi); //-V1027
+    if (hPage == NULL) {
+        if (psi->AccessTable) {
+            supHeapFree(psi->AccessTable);
+        }
+        supHeapFree(psi);
+    }
+
+    return hPage;
 }

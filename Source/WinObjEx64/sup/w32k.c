@@ -1171,6 +1171,12 @@ ULONG SdtWin32kInitializeOnce(
             break;
         }
 
+        //
+        // Previous initialization attempt may leave resources behind, release them.
+        //
+        if (Context->ExportsEnumHeap)
+            supDestroyHeap(Context->ExportsEnumHeap);
+
         Context->ExportsEnumHeap = heapHandle;
 
         //
@@ -1194,6 +1200,13 @@ ULONG SdtWin32kInitializeOnce(
             ulResult = ErrShadowWin32kLoadFail;
             break;
         }
+        
+        //
+        // Previous initialization attempt may leave resource behind, release it.
+        //
+        if (Context->MappedKernelModule)
+            FreeLibrary(Context->MappedKernelModule);
+
         Context->MappedKernelModule = hModule;
         if (!NT_SUCCESS(LdrFindEntryForAddress(hModule, &pMappedModule))) {
             ulResult = ErrShadowWin32kLoadFail;

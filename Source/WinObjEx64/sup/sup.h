@@ -1187,17 +1187,12 @@ VOID supDestroyFileViewInfo(
 BOOLEAN supIsValidImage(
     _In_ PFILE_VIEW_INFO ViewInformation);
 
-NTSTATUS supLoadDriverEx(
+NTSTATUS supLoadDriver(
     _In_ LPCWSTR DriverName,
     _In_ LPCWSTR DriverPath,
     _In_ BOOLEAN UnloadPreviousInstance,
     _In_opt_ pfnLoadDriverCallback Callback,
     _In_opt_ PVOID CallbackParam);
-
-NTSTATUS supLoadDriver(
-    _In_ LPCWSTR DriverName,
-    _In_ LPCWSTR DriverPath,
-    _In_ BOOLEAN UnloadPreviousInstance);
 
 NTSTATUS supUnloadDriver(
     _In_ LPCWSTR DriverName,

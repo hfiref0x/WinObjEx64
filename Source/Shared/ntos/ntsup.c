@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.35
 *
-*  DATE:        19 Oct 2026
+*  DATE:        14 Dec 2026
 *
 *  Native API support functions.
 *
@@ -227,8 +227,6 @@ BOOLEAN NTAPI ntsupIsAddressValid(
 {
     MEMORY_BASIC_INFORMATION mbi;
     NTSTATUS status;
-    ULONG_PTR address, regionBase;
-    SIZE_T offset;
 
     if (Address == NULL)
         return FALSE;
@@ -255,14 +253,14 @@ BOOLEAN NTAPI ntsupIsAddressValid(
 
     if (Size != 0) {
 
-        address = (ULONG_PTR)Address;
-        regionBase = (ULONG_PTR)mbi.BaseAddress;
-        if (address < regionBase)
+        if ((ULONG_PTR)Address < (ULONG_PTR)mbi.BaseAddress)
             return FALSE;
 
-        offset = (SIZE_T)(address - regionBase);
-        if (offset > mbi.RegionSize || Size > mbi.RegionSize - offset)
+        if (((ULONG_PTR)Address + Size) >
+            ((ULONG_PTR)mbi.BaseAddress + mbi.RegionSize))
+        {
             return FALSE;
+        }
     }
 
     return TRUE;
@@ -1908,7 +1906,7 @@ PVOID NTAPI ntsupGetModuleEntryByAddress(
 PVOID NTAPI ntsupFindModuleNameByAddress(
     _In_ PRTL_PROCESS_MODULES ModulesList,
     _In_ PVOID Address,
-    _Inout_	LPWSTR Buffer,
+    _Inout_ LPWSTR Buffer,
     _In_ DWORD ccBuffer //size of buffer in chars
 )
 {
@@ -2761,8 +2759,29 @@ NTSTATUS NTAPI ntsupQueryProcessImageFileNameByProcessId(
             sizeof(SYSTEM_PROCESS_ID_INFORMATION),
             NULL);
 
-        if (!NT_SUCCESS(ntStatus))
+        if (!NT_SUCCESS(ntStatus)) {
             FreeMem(processData.ImageName.Buffer);
+
+            if (ntStatus == STATUS_INFO_LENGTH_MISMATCH) {
+
+                //
+                // Kernel reports the required image name length (in bytes,
+                // excluding terminator) in ImageName.Length. Grow the buffer,
+                // bail out if there is no progress possible or the size is
+                // not sane.
+                //
+                ULONG required = processData.ImageName.Length + sizeof(UNICODE_NULL);
+
+                if (required <= processData.ImageName.MaximumLength ||
+                    required > MAX_NTSUP_BUFFER_SIZE)
+                {
+                    return STATUS_NAME_TOO_LONG;
+                }
+
+                processData.ImageName.MaximumLength = (USHORT)required;
+
+            }
+        }
 
     } while (ntStatus == STATUS_INFO_LENGTH_MISMATCH);
 

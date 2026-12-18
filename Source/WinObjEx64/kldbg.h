@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        24 Jul 2026
+*  DATE:        18 Dec 2026
 *
 *  Common header file for the Kernel Debugger Driver support.
 *
@@ -134,6 +134,17 @@ typedef ULONG_PTR *PUTable;
 
 #define WINE_DIRECTORY_QUERY_BUFFER_SIZE (64 * 1024)
 #define OB_MAX_DIRECTORY_ENUM_ITER (64 * 1024)
+
+//
+// Generic upper bound to protect against corrupted kernel lists/arrays causing infinite loops.
+//
+#define MAX_LIST_ITERATIONS 0x10000
+
+#define LIST_ITERATION_GUARD(it) \
+    if ((it)++ >= MAX_LIST_ITERATIONS) { \
+        logAdd(EntryTypeWarning, TEXT("List traversal limit reached")); \
+        break; \
+    }
 
 //
 // Predefined strings

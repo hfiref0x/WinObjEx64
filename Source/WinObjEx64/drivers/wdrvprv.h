@@ -1,12 +1,12 @@
 /*******************************************************************************
 *
-*  (C) COPYRIGHT AUTHORS, 2022 - 2025
+*  (C) COPYRIGHT AUTHORS, 2022 - 2026
 *
 *  TITLE:       WDRVPRV.H
 *
-*  VERSION:     2.09
+*  VERSION:     2.12
 *
-*  DATE:        20 Aug 2025
+*  DATE:        17 Dec 2026
 *
 *  Common header file for WinObjEx64 driver providers.
 *
@@ -159,6 +159,10 @@ typedef struct _WDRV_PROVIDER {
 
 typedef struct _WDRV_CONTEXT {
 
+    //
+    // Indicates whatever driver was loaded by WinObjEx64 or it was in memory before.
+    // If TRUE then do not try to unload it as it can be used by 3rd party software.
+    //
     BOOL IsOurLoad;
 
     NTSTATUS LoadStatus;

@@ -4,9 +4,9 @@
 *
 *  TITLE:       PROPS.H
 *
-*  VERSION:     2.11
+*  VERSION:     2.12
 *
-*  DATE:        11 Jun 2026
+*  DATE:        18 Dec 2026
 *
 *  Common header file for properties dialog definitions.
 *
@@ -92,8 +92,8 @@ HPROPSHEETPAGE propSecurityCreatePage(
 HTREEITEM propObDumpUlong(
     _In_ HWND TreeList,
     _In_ HTREEITEM hParent,
-    _In_ LPWSTR lpszName,
-    _In_opt_ LPWSTR lpszDesc,
+    _In_ LPCWSTR lpszName,
+    _In_opt_ LPCWSTR lpszDesc,
     _In_ ULONG Value,
     _In_ BOOL HexDump,
     _In_ BOOL IsUShort,

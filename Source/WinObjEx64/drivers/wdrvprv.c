@@ -361,7 +361,7 @@ NTSTATUS WDrvLoadDriver(
         return STATUS_FILE_NOT_AVAILABLE;
     }
 
-    ntStatus = supLoadDriverEx(Context->Provider->DriverName,
+    ntStatus = supLoadDriver(Context->Provider->DriverName,
         Context->DriverFileName,
         TRUE,
         NULL,

@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        15 Nov 2026
+*  DATE:        18 Dec 2026
 *
 *  MINIMUM SUPPORTED OS WINDOWS 7
 *
@@ -3404,11 +3404,11 @@ BOOLEAN kdQueryKernelShims(
     _In_ BOOLEAN RefreshList
 )
 {
-    PBYTE      ptrCode;
-    ULONG_PTR  lookupAddress = 0;
+    BOOLEAN KseEngineDumpValid = FALSE;
+    PBYTE ptrCode;
+    ULONG_PTR lookupAddress = 0;
 
-    BOOLEAN  KseEngineDumpValid = FALSE;
-
+    SIZE_T GuardIter;
     ULONG_PTR NtOsBase;
     HMODULE hNtOs;
 
@@ -3490,6 +3490,7 @@ BOOLEAN kdQueryKernelShims(
         KseShimmedDriversListHead = pKseEngineDump->KseAddress + FIELD_OFFSET(KSE_ENGINE, ShimmedDriversListHead);
         KseEngineDumpValid = TRUE;
 
+        GuardIter = 0;
         ListEntry.Blink = ListEntry.Flink = NULL;
 
         if (kdReadSystemMemory(KseShimmedDriversListHead,
@@ -3497,6 +3498,11 @@ BOOLEAN kdQueryKernelShims(
             sizeof(LIST_ENTRY)))
         {
             while ((ULONG_PTR)ListEntry.Flink != KseShimmedDriversListHead) {
+
+                if (++GuardIter >= MAX_LIST_ITERATIONS) {
+                    KseEngineDumpValid = FALSE;
+                    break;
+                }
 
                 ShimmedDriver = (KSE_SHIMMED_DRIVER*)supHeapAlloc(sizeof(KSE_SHIMMED_DRIVER));
                 if (ShimmedDriver == NULL) {

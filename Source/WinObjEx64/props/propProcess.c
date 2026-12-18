@@ -4,9 +4,9 @@
 *
 *  TITLE:       PROPPROCESS.C
 *
-*  VERSION:     2.10
+*  VERSION:     2.12
 *
-*  DATE:        22 Feb 2026
+*  DATE:        16 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -521,6 +521,7 @@ VOID ProcessListSetInfo(
                         &ObjectTypeIndex);
 
                     supHeapFree(pHandles);
+                    pHandles = NULL;
                 }
 
                 supCloseObjectFromContext(Context, hObject);

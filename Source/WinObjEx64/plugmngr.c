@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        14 Nov 2026
+*  DATE:        18 Dec 2026
 *
 *  Plugin manager.
 *
@@ -20,6 +20,7 @@
 #include "global.h"
 
 static LIST_ENTRY g_PluginsListHead;
+static CRITICAL_SECTION g_PluginsListLock;
 volatile UINT g_PluginCount = 0;
 
 static HWND PmDlgWindow = NULL;
@@ -405,7 +406,7 @@ DWORD WINAPI PmpWorkerThread(
             //
             // Load library and query plugin export.
             //
-            hPlugin = LoadLibraryEx(szPluginPath, NULL, 
+            hPlugin = LoadLibraryEx(szPluginPath, NULL,
                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (hPlugin) {
 
@@ -445,7 +446,15 @@ DWORD WINAPI PmpWorkerThread(
 
                         if (PluginInitialized) {
 
+                            EnterCriticalSection(&g_PluginsListLock);
                             InsertHeadList(&g_PluginsListHead, &PluginEntry->ListEntry);
+
+                            //
+                            // Remember plugin id.
+                            //
+                            PluginEntry->Id = ID_MENU_PLUGINS + g_PluginCount;
+                            g_PluginCount += 1;
+                            LeaveCriticalSection(&g_PluginsListLock);
 
                             //
                             // Set callbacks here.
@@ -453,12 +462,6 @@ DWORD WINAPI PmpWorkerThread(
                             PluginEntry->Plugin.StateChangeCallback = (pfnStateChangeCallback)&PmpStateChangeCallback;
                             PluginEntry->Plugin.GuiInitCallback = (pfnGuiInitCallback)&PmGuiInitCallback;
                             PluginEntry->Plugin.GuiShutdownCallback = (pfnGuiShutdownCallback)&PmGuiShutdownCallback;
-
-                            //
-                            // Remember plugin id.
-                            //
-                            PluginEntry->Id = ID_MENU_PLUGINS + g_PluginCount;
-                            g_PluginCount += 1;
 
                             PluginEntry->Module = hPlugin;
 
@@ -557,7 +560,11 @@ VOID PmCreate(
     _In_ HWND ParentWindow
 )
 {
-    HANDLE hThread = supCreateThread(
+    HANDLE hThread;
+
+    RtlInitializeCriticalSection(&g_PluginsListLock);
+
+    hThread = supCreateThread(
         (LPTHREAD_START_ROUTINE)PmpWorkerThread,
         (PVOID)ParentWindow,
         0);
@@ -581,8 +588,12 @@ VOID PmDestroy()
     Head = &g_PluginsListHead;
 
     ASSERT_LIST_ENTRY_VALID(Head);
-    if (IsListEmpty(Head))
+
+    EnterCriticalSection(&g_PluginsListLock);
+    if (IsListEmpty(Head)) {
+        LeaveCriticalSection(&g_PluginsListLock);
         return;
+    }
 
     Next = Head->Flink;
     while ((Next != NULL) && (Next != Head)) {
@@ -607,6 +618,7 @@ VOID PmDestroy()
 
     InitializeListHead(&g_PluginsListHead);
     g_PluginCount = 0;
+    LeaveCriticalSection(&g_PluginsListLock);
 }
 
 /*
@@ -623,23 +635,26 @@ WINOBJEX_PLUGIN_INTERNAL* PmpGetEntryById(
 {
     PLIST_ENTRY Head, Next;
     WINOBJEX_PLUGIN_INTERNAL* PluginEntry;
+    WINOBJEX_PLUGIN_INTERNAL* Result = NULL;
 
     Head = &g_PluginsListHead;
 
     ASSERT_LIST_ENTRY_VALID_ERROR_X(Head, NULL);
-    if (IsListEmpty(Head))
-        return NULL;
+    EnterCriticalSection(&g_PluginsListLock);
 
-    Next = Head->Flink;
-    while ((Next != NULL) && (Next != Head)) {
-        PluginEntry = CONTAINING_RECORD(Next, WINOBJEX_PLUGIN_INTERNAL, ListEntry);
-        if (PluginEntry->Id == Id) {
-            return PluginEntry;
+    if (IsListEmpty(Head) == FALSE) {
+        Next = Head->Flink;
+        while ((Next != NULL) && (Next != Head)) {
+            PluginEntry = CONTAINING_RECORD(Next, WINOBJEX_PLUGIN_INTERNAL, ListEntry);
+            if (PluginEntry->Id == Id) {
+                Result = PluginEntry;
+                break;
+            }
+            Next = Next->Flink;
         }
-        Next = Next->Flink;
     }
-
-    return NULL;
+    LeaveCriticalSection(&g_PluginsListLock);
+    return Result;
 }
 
 /*
@@ -670,7 +685,7 @@ BOOL PmpAllocateObjectData(
     _In_ PWINOBJEX_PARAM_OBJECT ParamObject
 )
 {
-    return supGetCurrentObjectPath(FALSE, &ParamObject->Directory) && 
+    return supGetCurrentObjectPath(FALSE, &ParamObject->Directory) &&
         supGetCurrentObjectName(&ParamObject->Name);
 }
 
@@ -740,27 +755,27 @@ VOID PmProcessEntry(
             //
 
             if (g_WinObj.IsWine && PluginEntry->Plugin.Capabilities.u1.SupportWine == FALSE) {
-                
-                MessageBox(ParentWindow, 
-                    TEXT("This plugin does not support Wine"), 
+
+                MessageBox(ParentWindow,
+                    TEXT("This plugin does not support Wine"),
                     PROGRAM_NAME, MB_ICONINFORMATION);
 
                 return;
             }
 
             if (PluginEntry->Plugin.Capabilities.u1.NeedAdmin && g_kdctx.IsFullAdmin == FALSE) {
-                
-                MessageBox(ParentWindow, 
-                    TEXT("This plugin requires administrator privileges and cannot be run.\n\nIf your account is in an Administrator group make sure you run WinObjEx64 elevated."), 
+
+                MessageBox(ParentWindow,
+                    TEXT("This plugin requires administrator privileges and cannot be run.\n\nIf your account is in an Administrator group make sure you run WinObjEx64 elevated."),
                     PROGRAM_NAME, MB_ICONINFORMATION);
 
                 return;
             }
 
             if (PluginEntry->Plugin.Capabilities.u1.NeedDriver && kdIoDriverLoaded() == FALSE) {
-                
-                MessageBox(ParentWindow, 
-                    TEXT("This plugin requires driver usage to run"), 
+
+                MessageBox(ParentWindow,
+                    TEXT("This plugin requires driver usage to run"),
                     PROGRAM_NAME, MB_ICONINFORMATION);
 
                 return;
@@ -775,11 +790,11 @@ VOID PmProcessEntry(
             if (PluginEntry->Plugin.Type == ContextPlugin) {
 
                 if (!PmpAllocateObjectData(&ParamBlock.Object)) {
-                    
-                    MessageBox(ParentWindow, 
-                        TEXT("Cannot allocate memory for plugin data"), 
+
+                    MessageBox(ParentWindow,
+                        TEXT("Cannot allocate memory for plugin data"),
                         PROGRAM_NAME, MB_ICONERROR);
-                    
+
                     return;
                 }
             }
@@ -870,8 +885,12 @@ VOID PmBuildPluginPopupMenuByObjectType(
     ptrHead = &g_PluginsListHead;
 
     ASSERT_LIST_ENTRY_VALID(ptrHead);
-    if (IsListEmpty(ptrHead))
+    EnterCriticalSection(&g_PluginsListLock);
+
+    if (IsListEmpty(ptrHead)) {
+        LeaveCriticalSection(&g_PluginsListLock);
         return;
+    }
 
     ptrNext = ptrHead->Flink;
     while ((ptrNext != NULL) && (ptrNext != ptrHead)) {
@@ -914,6 +933,7 @@ VOID PmBuildPluginPopupMenuByObjectType(
         ptrNext = ptrNext->Flink;
     }
 
+    LeaveCriticalSection(&g_PluginsListLock);
 }
 
 /*
@@ -957,6 +977,7 @@ VOID PmpEnumerateEntries(
         RTL_NUMBER_OF(columnData));
 
     Head = &g_PluginsListHead;
+    EnterCriticalSection(&g_PluginsListLock);
     Next = Head->Flink;
     while ((Next != NULL) && (Next != Head)) {
 
@@ -1002,6 +1023,7 @@ VOID PmpEnumerateEntries(
 
         Next = Next->Flink;
     }
+    LeaveCriticalSection(&g_PluginsListLock);
     SetFocus(GetDlgItem(hwndDlg, IDCANCEL));
 }
 
@@ -1123,7 +1145,7 @@ VOID PmpHandleNotify(
 
     case NM_CLICK:
 
-        PmpShowPluginInfo(hwndDlg, 
+        PmpShowPluginInfo(hwndDlg,
             pListView->hdr.hwndFrom,
             pListView->iItem);
 
@@ -1244,7 +1266,7 @@ DWORD PmViewPluginsWorkerThread(
     supSetFastEvent(&PmDlgInitializedEvent);
 
     if (hwndDlg) {
-        
+
         do {
 
             bResult = GetMessage(&message, NULL, 0, 0);

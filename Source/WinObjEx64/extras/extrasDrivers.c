@@ -4,9 +4,9 @@
 *
 *  TITLE:       EXTRASDRIVERS.C
 *
-*  VERSION:     2.11
+*  VERSION:     2.12
 *
-*  DATE:        12 Jul 2026
+*  DATE:        18 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -1054,7 +1054,7 @@ VOID DrvListDrivers(
         //
         // Handle malformed result.
         //
-        if (pModule->OffsetToFileName > RTL_NUMBER_OF(pModule->FullPathName)) {
+        if (pModule->OffsetToFileName >= RTL_NUMBER_OF(pModule->FullPathName)) {
             _strcpy(szBuffer, T_Unknown);
         }
         else {

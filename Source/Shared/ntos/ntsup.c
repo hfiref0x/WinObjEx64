@@ -4,9 +4,9 @@
 *
 *  TITLE:       NTSUP.C
 *
-*  VERSION:     2.35
+*  VERSION:     2.36
 *
-*  DATE:        14 Dec 2026
+*  DATE:        18 Dec 2026
 *
 *  Native API support functions.
 *
@@ -1787,6 +1787,13 @@ PVOID NTAPI ntsupFindModuleEntryByName(
 
         moduleEntry = &ModulesList->Modules[i];
         fnameOffset = moduleEntry->OffsetToFileName;
+
+        //
+        // Handle malformed result.
+        //
+        if (fnameOffset >= sizeof(moduleEntry->FullPathName))
+            continue;
+
         entryName = (LPSTR)&moduleEntry->FullPathName[fnameOffset];
         if (ntsupStrCmpIA(entryName, ModuleName) == 0)
             return moduleEntry;
@@ -1824,6 +1831,13 @@ PVOID NTAPI ntsupFindModuleEntryByName_U(
 
                 moduleEntry = &ModulesList->Modules[i];
                 fnameOffset = moduleEntry->OffsetToFileName;
+
+                //
+                // Handle malformed result.
+                //
+                if (fnameOffset >= sizeof(moduleEntry->FullPathName))
+                    continue;
+
                 entryName = (LPSTR)&moduleEntry->FullPathName[fnameOffset];
                 if (ntsupStrCmpIA(entryName, moduleName.Buffer) == 0) {
                     result = moduleEntry;
@@ -1928,6 +1942,12 @@ PVOID NTAPI ntsupFindModuleNameByAddress(
             ModulesList->Modules[i].ImageSize))
         {
             moduleEntry = &ModulesList->Modules[i];
+
+            //
+            // Handle malformed result.
+            //
+            if (moduleEntry->OffsetToFileName >= sizeof(moduleEntry->FullPathName))
+                continue;
 
             RtlInitEmptyUnicodeString(&usConvertedName, NULL, 0);
             ntStatus = ntsupConvertToUnicode(

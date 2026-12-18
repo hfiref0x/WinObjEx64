@@ -1633,7 +1633,7 @@ VOID TestStart(
     TestShadowDirectory();
     //TestPsObjectSecurity();
     //TestLicenseCache();
-    //TestApiSetResolve();
+    TestApiSetResolve();
     //TestDesktop();
     //TestApiPort();
     //TestAlpcPortOpen();

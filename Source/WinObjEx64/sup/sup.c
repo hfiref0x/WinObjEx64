@@ -892,6 +892,9 @@ BOOL supCreateObjectPathFromElements(
     if (NullTerminate)
         memIO += sizeof(UNICODE_NULL);
 
+    if (memIO > UNICODE_STRING_MAX_BYTES)
+        return FALSE;
+
     nameBuffer = (PWSTR)supHeapAlloc(memIO);
     string = nameBuffer;
 
@@ -971,6 +974,14 @@ BOOL supCreateObjectPathFromCurrentPath(
 
     if (NullTerminate)
         memIO += sizeof(UNICODE_NULL);
+
+    //
+    // Reject too long paths, UNICODE_STRING Length fields are USHORT values.
+    //
+    if (memIO > UNICODE_STRING_MAX_BYTES) {
+        supFreeDuplicatedUnicodeString(g_obexHeap, &currentPath, FALSE);
+        return FALSE;
+    }
 
     nameBuffer = (PWSTR)supHeapAlloc(memIO);
     string = nameBuffer;

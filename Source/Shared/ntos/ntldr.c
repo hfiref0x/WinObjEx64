@@ -1,12 +1,12 @@
 /************************************************************************************
 *
-*  (C) COPYRIGHT AUTHORS, 2014 - 2025
+*  (C) COPYRIGHT AUTHORS, 2014 - 2026
 *
 *  TITLE:       NTLDR.C
 *
-*  VERSION:     1.24
+*  VERSION:     2.00
 *
-*  DATE:        11 Jun 2025
+*  DATE:        18 Dec 2026
 *
 *  NT loader raw parsing related code.
 *
@@ -304,152 +304,167 @@ LPCSTR NtRawIATEntryToImport(
 }
 
 /*
-* ApiSetpSearchForApiSetHost
+* ApiSetpValidateNameToResolve
 *
 * Purpose:
 *
-* Resolve alias name if present.
-* Directly ripped from ntdll!ApiSetpSearchForApiSetHost.
+* Validate api-set name: minimal length and known prefix (API- or EXT-).
+*
+* Ported from WinDepends project (src/WinDepends.Core/apiset.c), V6 variant.
 *
 */
-PAPI_SET_VALUE_ENTRY_V6 ApiSetpSearchForApiSetHost(
-    _In_ PAPI_SET_NAMESPACE_ENTRY_V6 Entry,
-    _In_ PWCHAR ApiSetToResolve,
-    _In_ USHORT ApiSetToResolveLength,
-    _In_ PVOID Namespace)
+BOOLEAN ApiSetpValidateNameToResolve(
+    _In_ PCUNICODE_STRING ApiSetNameToResolve
+)
 {
-    API_SET_VALUE_ENTRY_V6* ValueEntry;
-    API_SET_VALUE_ENTRY_V6* AliasValueEntry, * Result = NULL;
-    ULONG AliasCount, i, AliasIndex;
-    PWCHAR AliasName;
-    LONG CompareResult;
+    PWCHAR nameBuffer;
+    ULONG64 nameBufferPrefix;
 
-    ValueEntry = API_SET_TO_VALUE_ENTRY(Namespace, Entry, 0);
-    AliasCount = Entry->Count;
+    //
+    // Name must be long enough to hold the 8 byte prefix and at least one
+    // additional character, guard the prefix read below.
+    //
+    if (ApiSetNameToResolve->Length < API_SET_PREFIX_NAME_LENGTH * sizeof(WCHAR))
+        return FALSE;
 
-    if (AliasCount >= 1) {
+    nameBuffer = ApiSetNameToResolve->Buffer;
+    nameBufferPrefix = API_SET_TO_UPPER_PREFIX(((ULONG64*)nameBuffer)[0]);
+    if (nameBufferPrefix != API_SET_PREFIX_API && nameBufferPrefix != API_SET_PREFIX_EXT)
+        return FALSE;
 
-        i = 1;
-
-        do {
-            AliasIndex = (AliasCount + i) >> 1;
-            AliasValueEntry = API_SET_TO_VALUE_ENTRY(Namespace, Entry, AliasIndex);
-            AliasName = API_SET_TO_VALUE_NAME(Namespace, AliasValueEntry);
-
-            CompareResult = RtlCompareUnicodeStrings(
-                ApiSetToResolve,
-                ApiSetToResolveLength,
-                AliasName,
-                AliasValueEntry->NameLength >> 1,
-                TRUE);
-
-            if (CompareResult < 0) {
-                AliasCount = AliasIndex - 1;
-            }
-            else {
-                if (CompareResult == 0) {
-
-                    Result = API_SET_TO_VALUE_ENTRY(Namespace,
-                        Entry,
-                        ((AliasCount + i) >> 1));
-
-                    break;
-                }
-                i = (AliasCount + 1);
-            }
-
-        } while (i <= AliasCount);
-
-    }
-    else {
-        Result = ValueEntry;
-    }
-
-    return Result;
+    return TRUE;
 }
 
 /*
-* ApiSetpSearchForApiSet
+* Resolution ported from WinDepends project (src/WinDepends.Core/apiset.c), V6 variant.
+*/
+
+/*
+* ApiSetpSearchForApiSetV6
 *
 * Purpose:
 *
-* Find apiset entry by hash from it name.
+* Find apiset namespace entry by hash from it name.
 *
 */
-PAPI_SET_NAMESPACE_ENTRY_V6 ApiSetpSearchForApiSet(
-    _In_ PVOID Namespace,
-    _In_ PWCHAR ResolveName,
-    _In_ USHORT ResolveNameEffectiveLength)
+PAPI_SET_NAMESPACE_ENTRY_V6 ApiSetpSearchForApiSetV6(
+    _In_ PAPI_SET_NAMESPACE_ARRAY_V6 ApiSetNamespace,
+    _In_ PWCHAR ApiSetNameToResolve,
+    _In_ USHORT ApiSetNameToResolveLength)
 {
-    ULONG LookupHash = 0, i, c, HashIndex, EntryCount, EntryHash;
-    WCHAR ch;
+    WCHAR wch;
+    USHORT i;
+    ULONG entryHash;
+    LONG low, middle, high;
+    PAPI_SET_HASH_ENTRY_V6 hashEntry;
+    PAPI_SET_NAMESPACE_ENTRY_V6 foundEntry;
 
-    PWCHAR NamespaceEntryName;
-    API_SET_HASH_ENTRY_V6* LookupHashEntry;
-    PAPI_SET_NAMESPACE_ENTRY_V6 NamespaceEntry = NULL;
-    PAPI_SET_NAMESPACE_ARRAY_V6 ApiSetNamespace = (PAPI_SET_NAMESPACE_ARRAY_V6)Namespace;
-
-    if ((ApiSetNamespace->Count == 0) || (ResolveNameEffectiveLength == 0))
+    if ((ApiSetNamespace->Count == 0) || (ApiSetNameToResolveLength == 0))
         return NULL;
 
     //
     // Calculate lookup hash.
     //
-    for (i = 0; i < ResolveNameEffectiveLength; i++) {
-        ch = locase_w(ResolveName[i]);
-        LookupHash = LookupHash * ApiSetNamespace->HashMultiplier + ch;
+    entryHash = 0;
+    for (i = 0; i < ApiSetNameToResolveLength; i++) {
+        wch = locase_w(ApiSetNameToResolve[i]);
+        entryHash = entryHash * ApiSetNamespace->HashMultiplier + wch;
     }
 
     //
     // Search for hash.
     //
-    c = 0;
-    EntryCount = ApiSetNamespace->Count - 1;
+    foundEntry = NULL;
+    low = 0;
+    high = (LONG)ApiSetNamespace->Count - 1;
 
-    do {
-        HashIndex = (EntryCount + c) >> 1;
-        LookupHashEntry = API_SET_TO_HASH_ENTRY(ApiSetNamespace, HashIndex);
-        EntryHash = LookupHashEntry->Hash;
+    while (high >= low) {
+        middle = (low + high) >> 1;
 
-        if (LookupHash < EntryHash) {
-            EntryCount = HashIndex - 1;
-            if (c > EntryCount)
-                return NULL;
-            continue;
+        hashEntry = API_SET_TO_HASH_ENTRY(ApiSetNamespace, middle);
+
+        if (entryHash < hashEntry->Hash) {
+            high = middle - 1;
         }
-
-        if (EntryHash == LookupHash) {
-            // Hash found, query namespace entry and break.
-            NamespaceEntry = API_SET_TO_NAMESPACE_ENTRY(ApiSetNamespace, LookupHashEntry);
+        else if (entryHash > hashEntry->Hash) {
+            low = middle + 1;
+        }
+        else {
+            foundEntry = API_SET_TO_NAMESPACE_ENTRY(ApiSetNamespace, hashEntry);
             break;
         }
+    }
 
-        c = HashIndex + 1;
-
-        if (c > EntryCount)
-            return NULL;
-
-    } while (1);
-
-    if (NamespaceEntry == NULL)
+    if (high < low || foundEntry == NULL)
         return NULL;
 
     //
-    // Verify entry name.
+    // Verify entry name, it is stored up to the last hyphen.
     //
-    NamespaceEntryName = API_SET_TO_NAMESPACE_ENTRY_NAME(ApiSetNamespace, NamespaceEntry);
-
-    if (0 == RtlCompareUnicodeStrings(
-        ResolveName,
-        ResolveNameEffectiveLength,
-        NamespaceEntryName,
-        (NamespaceEntry->HashNameLength >> 1),
+    if (0 == RtlCompareUnicodeStrings(ApiSetNameToResolve,
+        ApiSetNameToResolveLength,
+        API_SET_TO_NAMESPACE_ENTRY_NAME(ApiSetNamespace, foundEntry),
+        foundEntry->HashNameLength / sizeof(WCHAR),
         TRUE))
     {
-        return NamespaceEntry;
+        return foundEntry;
     }
 
     return NULL;
+}
+
+/*
+* ApiSetpSearchForApiSetHostV6
+*
+* Purpose:
+*
+* Resolve host library by parent name, fallback to default host entry.
+*
+*/
+PAPI_SET_VALUE_ENTRY_V6 ApiSetpSearchForApiSetHostV6(
+    _In_ PAPI_SET_NAMESPACE_ENTRY_V6 Entry,
+    _In_ PWCHAR ApiSetNameToResolve,
+    _In_ USHORT ApiSetNameToResolveLength,
+    _In_ PAPI_SET_NAMESPACE_ARRAY_V6 ApiSetNamespace)
+{
+    LONG result, low, middle, high;
+    PAPI_SET_VALUE_ENTRY_V6 foundEntry;
+    PAPI_SET_VALUE_ENTRY_V6 hostEntry;
+
+    foundEntry = API_SET_TO_VALUE_ENTRY(ApiSetNamespace, Entry, 0);
+
+    high = (LONG)Entry->Count - 1;
+    if (high == 0)
+        return foundEntry;
+
+    low = 1;
+    while (low <= high) {
+        middle = (low + high) >> 1;
+
+        hostEntry = API_SET_TO_VALUE_ENTRY(ApiSetNamespace, Entry, middle);
+
+        result = RtlCompareUnicodeStrings(ApiSetNameToResolve,
+            ApiSetNameToResolveLength,
+            API_SET_TO_VALUE_NAME(ApiSetNamespace, hostEntry),
+            hostEntry->NameLength / sizeof(WCHAR),
+            TRUE);
+
+        if (result < 0) {
+            high = middle - 1;
+        }
+        else if (result > 0) {
+            low = middle + 1;
+        }
+        else {
+            foundEntry = API_SET_TO_VALUE_ENTRY(ApiSetNamespace, Entry, middle);
+            break;
+        }
+    }
+
+    //
+    // Parent name is not listed, resolve to default host entry.
+    //
+    return foundEntry;
 }
 
 /*
@@ -459,21 +474,27 @@ PAPI_SET_NAMESPACE_ENTRY_V6 ApiSetpSearchForApiSet(
 *
 * Resolve apiset library name.
 *
+* Remark:
+*
+* Only V6 schema is supported (Win10+).
+* Resolved host library name buffer is allocated by this routine, caller is
+* responsible for freeing it with RtlFreeUnicodeString.
+*
 */
 NTSTATUS NtRawApiSetResolveLibrary(
     _In_ PVOID Namespace,
     _In_ PCUNICODE_STRING ApiSetToResolve,
     _In_opt_ PCUNICODE_STRING ApiSetParentName,
-    _Inout_ PUNICODE_STRING ResolvedHostLibraryName
-)
+    _Inout_ PUNICODE_STRING ResolvedHostLibraryName)
 {
     NTSTATUS Status = STATUS_APISET_NOT_PRESENT;
-    PWCHAR BufferPtr;
-    USHORT Length;
-    ULONG64 SchemaPrefix;
-    API_SET_NAMESPACE_ENTRY_V6* ResolvedEntry;
-    API_SET_VALUE_ENTRY_V6* HostLibraryEntry = NULL;
+    BOOLEAN Resolved = FALSE;
+    PWCHAR nameBuffer, pwch, hostNameBuffer;
+    USHORT effectiveLength;
+    ULONG nameBufferLength;
     PAPI_SET_NAMESPACE_ARRAY_V6 ApiSetNamespace = (PAPI_SET_NAMESPACE_ARRAY_V6)Namespace;
+    PAPI_SET_NAMESPACE_ENTRY_V6 resolvedNamespaceEntry;
+    PAPI_SET_VALUE_ENTRY_V6 hostEntry;
 
     __try {
 
@@ -484,102 +505,97 @@ NTSTATUS NtRawApiSetResolveLibrary(
             return STATUS_UNKNOWN_REVISION;
 
         //
-        // Must include something except prefix.
+        // Must include something except known prefix type.
         //
-        if (ApiSetToResolve->Length <= API_SET_PREFIX_NAME_U_SIZE)
-            return STATUS_INVALID_PARAMETER_2;
-
-        //
-        // Check prefix.
-        //
-        SchemaPrefix = API_SET_TO_UPPER_PREFIX(((ULONG64*)ApiSetToResolve->Buffer)[0]);
-        if ((SchemaPrefix != API_SET_PREFIX_API) && (SchemaPrefix != API_SET_PREFIX_EXT)) //API- or EXT- only
+        if (!ApiSetpValidateNameToResolve(ApiSetToResolve))
             return STATUS_INVALID_PARAMETER;
 
         //
         // Calculate length without everything after last hyphen including dll suffix.
         //
-        BufferPtr = (PWCHAR)RtlOffsetToPointer(ApiSetToResolve->Buffer, ApiSetToResolve->Length);
-        Length = ApiSetToResolve->Length;
+        nameBuffer = ApiSetToResolve->Buffer;
+        nameBufferLength = (ULONG)ApiSetToResolve->Length;
+        pwch = (PWCHAR)RtlOffsetToPointer(nameBuffer, nameBufferLength);
 
         do {
-            if (Length <= 1)
+            if (nameBufferLength <= 1)
                 break;
 
-            Length -= sizeof(WCHAR);
-            --BufferPtr;
+            nameBufferLength -= sizeof(WCHAR);
+            --pwch;
 
-        } while (*BufferPtr != L'-');
+        } while (*pwch != L'-');
 
-        Length = (USHORT)Length >> 1;
+        effectiveLength = (USHORT)(nameBufferLength / sizeof(WCHAR));
+        if (effectiveLength == 0)
+            return STATUS_INVALID_PARAMETER;
 
         //
         // Resolve apiset entry.
         //
-        ResolvedEntry = ApiSetpSearchForApiSet(
-            Namespace,
-            ApiSetToResolve->Buffer,
-            Length);
+        resolvedNamespaceEntry = ApiSetpSearchForApiSetV6(ApiSetNamespace,
+            nameBuffer,
+            effectiveLength);
 
-        if (ResolvedEntry == NULL)
-            return STATUS_INVALID_PARAMETER;
+        if (resolvedNamespaceEntry == NULL)
+            return STATUS_APISET_NOT_PRESENT;
 
         //
-        // If parent name specified and resolved entry has more than 1 value entry check it out.
+        // If parent name specified and resolved entry has more than 1 value
+        // entry, search host by parent name, otherwise use default host entry.
         //
-        if (ApiSetParentName && ResolvedEntry->Count > 1) {
+        if (resolvedNamespaceEntry->Count > 1 && ApiSetParentName) {
 
-            HostLibraryEntry = ApiSetpSearchForApiSetHost(ResolvedEntry,
+            hostEntry = ApiSetpSearchForApiSetHostV6(resolvedNamespaceEntry,
                 ApiSetParentName->Buffer,
-                ApiSetParentName->Length >> 1,
-                Namespace);
+                ApiSetParentName->Length / sizeof(WCHAR),
+                ApiSetNamespace);
 
+        }
+        else if (resolvedNamespaceEntry->Count > 0) {
+
+            hostEntry = API_SET_TO_VALUE_ENTRY(ApiSetNamespace,
+                resolvedNamespaceEntry,
+                0);
         }
         else {
-
-            //
-            // If resolved apiset entry has value check it out.
-            //
-            if (ResolvedEntry->Count > 0) {
-                HostLibraryEntry = API_SET_TO_VALUE_ENTRY(Namespace, ResolvedEntry, 0);
-            }
+            return STATUS_APISET_NOT_PRESENT;
         }
 
         //
-        // Set output parameter if host library resolved.
+        // Host entry is marked as empty, apiset is present but not hosted.
         //
-        if (HostLibraryEntry) {
-            if (!API_SET_EMPTY_NAMESPACE_VALUE(HostLibraryEntry)) {
+        if (API_SET_EMPTY_NAMESPACE_VALUE(hostEntry))
+            return STATUS_APISET_NOT_HOSTED;
 
-                //
-                // Host library name is not null terminated, handle that.
-                //
-                BufferPtr = (PWSTR)RtlAllocateHeap(
-                    NtCurrentPeb()->ProcessHeap,
-                    HEAP_ZERO_MEMORY,
-                    HostLibraryEntry->ValueLength + sizeof(UNICODE_NULL));
+        //
+        // Host library name is not null terminated, allocate a copy for caller.
+        //
+        hostNameBuffer = (PWCHAR)RtlAllocateHeap(
+            NtCurrentPeb()->ProcessHeap,
+            HEAP_ZERO_MEMORY,
+            (SIZE_T)hostEntry->ValueLength + sizeof(UNICODE_NULL));
 
-                if (BufferPtr) {
+        if (hostNameBuffer) {
 
-                    RtlCopyMemory(BufferPtr,
-                        (PWSTR)RtlOffsetToPointer(Namespace, HostLibraryEntry->ValueOffset),
-                        (SIZE_T)HostLibraryEntry->ValueLength);
+            RtlCopyMemory(hostNameBuffer,
+                (PWCHAR)RtlOffsetToPointer(ApiSetNamespace, hostEntry->ValueOffset),
+                (SIZE_T)hostEntry->ValueLength);
 
-                    ResolvedHostLibraryName->Length = (USHORT)HostLibraryEntry->ValueLength;
-                    ResolvedHostLibraryName->MaximumLength = (USHORT)HostLibraryEntry->ValueLength;
-                    ResolvedHostLibraryName->Buffer = BufferPtr;
-                    Status = STATUS_SUCCESS;
-                }
-                else {
-                    Status = STATUS_NO_MEMORY;
-                }
-            }
+            ResolvedHostLibraryName->Length = (USHORT)hostEntry->ValueLength;
+            ResolvedHostLibraryName->MaximumLength = (USHORT)hostEntry->ValueLength;
+            ResolvedHostLibraryName->Buffer = hostNameBuffer;
+            Resolved = TRUE;
         }
+        else {
+            Status = STATUS_NO_MEMORY;
+        }
+
     }
     __except (NTLDR_EXCEPTION_FILTER)
     {
         return GetExceptionCode();
     }
 
-    return Status;
+    return Resolved ? STATUS_SUCCESS : Status;
 }

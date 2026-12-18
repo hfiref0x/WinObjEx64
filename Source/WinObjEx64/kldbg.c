@@ -2972,6 +2972,11 @@ BOOL kdLoadNtKernelImage(
         Context->NtOsBase = pModulesList->Modules[0].ImageBase; //loaded kernel base
         Context->NtOsSize = pModulesList->Modules[0].ImageSize; //loaded kernel size
 
+        if (pModulesList->Modules[0].OffsetToFileName >= RTL_NUMBER_OF(pModulesList->Modules[0].FullPathName)) {
+            supHeapFree(pModulesList);
+            return FALSE;
+        }
+
         pModuleName = &pModulesList->Modules[0].FullPathName[
             pModulesList->Modules[0].OffsetToFileName];
 

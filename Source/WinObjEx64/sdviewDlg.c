@@ -4,9 +4,9 @@
 *
 *  TITLE:       SDVIEWDLG.C
 *
-*  VERSION:     2.11
+*  VERSION:     2.12
 *
-*  DATE:        12 Jul 2026
+*  DATE:        18 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -280,6 +280,28 @@ VOID SDViewUpdateStatusBar(
 }
 
 /*
+* SDViewAdvanceAceList
+*
+* Purpose:
+*
+* Advance ACE list reference to the next ACE, bounded by the ACL end.
+*
+*/
+BOOLEAN SDViewAdvanceAceList(
+    _Inout_ PBYTE* ListRef,
+    _In_ PVOID AclEnd
+)
+{
+    PACE_HEADER header = (PACE_HEADER)(*ListRef);
+
+    if ((*ListRef + header->AceSize) > (PBYTE)AclEnd)
+        return FALSE;
+
+    *ListRef += header->AceSize;
+    return TRUE;
+}
+
+/*
 * SDViewDumpAceList
 *
 * Purpose:
@@ -291,6 +313,7 @@ ULONG SDViewDumpAceList(
     _In_ SDVIEW_CONTEXT* Context,
     _In_ ULONG AceCount,
     _In_ PVOID FirstAce,
+    _In_ PVOID AclEnd,
     _In_ LSA_HANDLE PolicyHandle,
     _In_ pfnAceOutputCallback OutputCallback,
     _In_ PVOID CallbackContext
@@ -348,7 +371,8 @@ ULONG SDViewDumpAceList(
                 lookupSids[sidCount++] = aceSid;
             }
 
-            aceList.ListRef += aceList.Header->AceSize;
+            if (!SDViewAdvanceAceList(&aceList.ListRef, AclEnd))
+                break;
 
         } while (--nCount);
 
@@ -521,7 +545,7 @@ ULONG SDViewDumpAceList(
 
             RtlFreeUnicodeString(&stringSid);
 
-        } while (aceList.ListRef += aceList.Header->AceSize, --nCount);
+        } while (SDViewAdvanceAceList(&aceList.ListRef, AclEnd) && (--nCount));
 
     }
     __finally {
@@ -564,6 +588,7 @@ ULONG SDViewDumpAcl(
         return SDViewDumpAceList(Context,
             Acl->AceCount,
             firstAce,
+            (PBYTE)Acl + Acl->AclSize,
             PolicyHandle,
             OutputCallback,
             CallbackContext);

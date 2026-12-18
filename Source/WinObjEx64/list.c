@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        16 Nov 2026
+*  DATE:        18 Dec 2026
 *
 *  Program main object listing and search logic.
 *
@@ -21,6 +21,12 @@
 
 HANDLE ListObjectsHeap = NULL;
 HANDLE TreeObjectsHeap = NULL;
+
+//
+// Recursion depth limit for object directory tree walk, protects against
+// abnormally deep (user-creatable) namespace chains overflowing the stack.
+//
+#define WOBJ_MAX_DIRECTORY_DEPTH 64
 
 BOOLEAN ListHeapCreate(
     _Inout_ _At_(*HeapHandle, _Pre_valid_) _At_(*HeapHandle, _Post_valid_) PHANDLE HeapHandle
@@ -368,7 +374,8 @@ VOID xxxListObjectDirectoryTree(
     _In_ PUNICODE_STRING SubDirName,
     _In_opt_ HANDLE RootHandle,
     _In_opt_ HTREEITEM ViewRootHandle,
-    _In_opt_ OBEX_ITEM* Parent
+    _In_opt_ OBEX_ITEM * Parent,
+    _In_ ULONG Depth
 )
 {
     ULONG queryContext = 0, rLength;
@@ -376,6 +383,9 @@ VOID xxxListObjectDirectoryTree(
     OBEX_ITEM* prevItem = Parent;
 
     POBJECT_DIRECTORY_INFORMATION directoryEntry;
+
+    if (Depth >= WOBJ_MAX_DIRECTORY_DEPTH)
+        return;
 
     ViewRootHandle = AddTreeViewItem(HeapHandle, SubDirName, ViewRootHandle, &prevItem);
     if (ViewRootHandle == NULL)
@@ -401,7 +411,8 @@ VOID xxxListObjectDirectoryTree(
                     &directoryEntry->Name,
                     directoryHandle,
                     ViewRootHandle,
-                    prevItem);
+                    prevItem,
+                    Depth + 1);
             }
             supHeapFree(directoryEntry);
         } while (TRUE);
@@ -429,7 +440,7 @@ VOID ListObjectDirectoryTree(
     if (TreeObjectsHeap) {
         // Suspend tree redraw for batch operations
         supDisableRedraw(g_hwndObjectTree);
-        xxxListObjectDirectoryTree(TreeObjectsHeap, SubDirName, RootHandle, ViewRootHandle, NULL);
+        xxxListObjectDirectoryTree(TreeObjectsHeap, SubDirName, RootHandle, ViewRootHandle, NULL, 0);
         supEnableRedraw(g_hwndObjectTree);
     }
 }
@@ -703,18 +714,19 @@ PFO_LIST_ITEM AllocateFoundItem(
 }
 
 /*
-* FindObject
+* FindObjectWithDepth
 *
 * Purpose:
 *
 * Find object by given name in object directory.
 *
 */
-VOID FindObject(
+VOID FindObjectWithDepth(
     _In_ PUNICODE_STRING DirectoryName,
     _In_opt_ PUNICODE_STRING NameSubstring,
     _In_opt_ PUNICODE_STRING TypeName,
-    _In_ PFO_LIST_ITEM* List
+    _In_ PFO_LIST_ITEM * List,
+    _In_ ULONG Depth
 )
 {
     ULONG ctx, rlen;
@@ -724,6 +736,9 @@ VOID FindObject(
     UNICODE_STRING subDirectory;
 
     POBJECT_DIRECTORY_INFORMATION infoBuffer;
+
+    if (Depth >= WOBJ_MAX_DIRECTORY_DEPTH)
+        return;
 
     supOpenDirectoryEx(&directoryHandle, NULL, DirectoryName, DIRECTORY_QUERY);
     if (directoryHandle == NULL)
@@ -769,7 +784,7 @@ VOID FindObject(
             TRUE))
         {
             if (AppendDirectoryPath(DirectoryName, &infoBuffer->Name, &subDirectory)) {
-                FindObject(&subDirectory, NameSubstring, TypeName, List);
+                FindObjectWithDepth(&subDirectory, NameSubstring, TypeName, List, Depth + 1);
                 supHeapFree(subDirectory.Buffer);
                 subDirectory.Buffer = NULL;
             }
@@ -780,4 +795,22 @@ VOID FindObject(
     } while (TRUE);
 
     NtClose(directoryHandle);
+}
+
+/*
+* FindObject
+*
+* Purpose:
+*
+* Find object by given name in object directory (public wrapper).
+*
+*/
+VOID FindObject(
+    _In_ PUNICODE_STRING DirectoryName,
+    _In_opt_ PUNICODE_STRING NameSubstring,
+    _In_opt_ PUNICODE_STRING TypeName,
+    _In_ PFO_LIST_ITEM* List
+)
+{
+    FindObjectWithDepth(DirectoryName, NameSubstring, TypeName, List, 0);
 }

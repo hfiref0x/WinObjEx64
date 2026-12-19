@@ -1000,7 +1000,7 @@ BOOL supCreateObjectPathFromElements(
     // Must be valid strings.
     //
     if (ObjectName->Length == 0 ||
-        +DirectoryName->Length == 0)
+        DirectoryName->Length == 0)
     {
         return FALSE;
     }

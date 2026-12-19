@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        18 Dec 2026
+*  DATE:        19 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -120,7 +120,7 @@ SDVIEW_CONTEXT* AllocateSDViewContext(
         return NULL;
 
     ctx->Type = ObjectType;
- 
+
     if (!supGetCurrentObjectPath(FALSE, &ctx->NtObjectDirectory)) {
         supHeapFree(ctx);
         return NULL;
@@ -280,28 +280,6 @@ VOID SDViewUpdateStatusBar(
 }
 
 /*
-* SDViewAdvanceAceList
-*
-* Purpose:
-*
-* Advance ACE list reference to the next ACE, bounded by the ACL end.
-*
-*/
-BOOLEAN SDViewAdvanceAceList(
-    _Inout_ PBYTE* ListRef,
-    _In_ PVOID AclEnd
-)
-{
-    PACE_HEADER header = (PACE_HEADER)(*ListRef);
-
-    if ((*ListRef + header->AceSize) > (PBYTE)AclEnd)
-        return FALSE;
-
-    *ListRef += header->AceSize;
-    return TRUE;
-}
-
-/*
 * SDViewDumpAceList
 *
 * Purpose:
@@ -311,15 +289,13 @@ BOOLEAN SDViewAdvanceAceList(
 */
 ULONG SDViewDumpAceList(
     _In_ SDVIEW_CONTEXT* Context,
-    _In_ ULONG AceCount,
-    _In_ PVOID FirstAce,
-    _In_ PVOID AclEnd,
+    _In_ PACL Acl,
     _In_ LSA_HANDLE PolicyHandle,
     _In_ pfnAceOutputCallback OutputCallback,
     _In_ PVOID CallbackContext
 )
 {
-    ULONG domainIndex, nCount, domainsEntries = 0, totalEntries = 0;
+    ULONG domainIndex, nCount, aceIndex, domainsEntries = 0, totalEntries = 0;
     NTSTATUS ntStatus;
     BOOL bDomainNamePresent = FALSE, bNamePresent = FALSE;
 
@@ -341,18 +317,13 @@ ULONG SDViewDumpAceList(
 
     ACE_DUMP_ENTRY dumpData;
 
-    union {
-        PBYTE ListRef;
-        PACE_HEADER Header;
-        PACCESS_ALLOWED_ACE AccessAllowed;
-    } aceList;
-
-    aceList.ListRef = (PBYTE)FirstAce;
+    PACE_HEADER aceHeader;
+    PVOID ace;
 
     //
     // Allocate array of sids for LsaLookupSids.
     //
-    lookupSids = (PSID*)supHeapAlloc(AceCount * sizeof(PSID));
+    lookupSids = (PSID*)supHeapAlloc(Acl->AceCount * sizeof(PSID));
     if (lookupSids == NULL)
         return 0;
 
@@ -361,20 +332,21 @@ ULONG SDViewDumpAceList(
         //
         // Fill sids array for LsaLookupSids.
         //
-        nCount = AceCount;
+        nCount = Acl->AceCount;
 
-        do {
+        for (aceIndex = 0; aceIndex < nCount; aceIndex++) {
 
-            aceSid = supGetSidFromAce(aceList.Header);
+            if (!NT_SUCCESS(RtlGetAce(Acl, aceIndex, &ace)))
+                break;
+
+            aceHeader = (PACE_HEADER)ace;
+            aceSid = supGetSidFromAce(aceHeader);
 
             if (RtlValidSid(aceSid)) {
                 lookupSids[sidCount++] = aceSid;
             }
 
-            if (!SDViewAdvanceAceList(&aceList.ListRef, AclEnd))
-                break;
-
-        } while (--nCount);
+        }
 
         //
         // Lookup sids.
@@ -392,8 +364,7 @@ ULONG SDViewDumpAceList(
 
         }
 
-        aceList.ListRef = (PBYTE)FirstAce;
-        nCount = AceCount;
+        nCount = Acl->AceCount;
 
         RtlInitEmptyUnicodeString(&stringSid, NULL, 0);
         RtlInitEmptyUnicodeString(&usEmpty, NULL, 0);
@@ -402,9 +373,13 @@ ULONG SDViewDumpAceList(
         // List aces.
         //
 
-        do {
+        for (aceIndex = 0; aceIndex < nCount; aceIndex++) {
 
-            aceSid = supGetSidFromAce(aceList.Header);
+            if (!NT_SUCCESS(RtlGetAce(Acl, aceIndex, &ace)))
+                break;
+
+            aceHeader = (PACE_HEADER)ace;
+            aceSid = supGetSidFromAce(aceHeader);
             if (!RtlValidSid(aceSid)) {
                 continue;
             }
@@ -443,7 +418,7 @@ ULONG SDViewDumpAceList(
             bDomainNamePresent = (pusDomainName->Length > 0);
             bNamePresent = (pusName->Length > 0);
 
-            accessMask = aceList.AccessAllowed->Mask;
+            accessMask = ((PACCESS_ALLOWED_ACE)aceHeader)->Mask;
 
             szAccessMask[0] = L'0';
             szAccessMask[1] = L'x';
@@ -453,9 +428,9 @@ ULONG SDViewDumpAceList(
             szAceFlags[0] = L'0';
             szAceFlags[1] = L'x';
             szAceFlags[2] = 0;
-            ultohex((ULONG)aceList.Header->AceFlags, &szAceFlags[2]);
+            ultohex((ULONG)aceHeader->AceFlags, &szAceFlags[2]);
 
-            switch (aceList.Header->AceType) {
+            switch (aceHeader->AceType) {
 
             case ACCESS_ALLOWED_ACE_TYPE:
                 lpAceType = L"AccessAllowed";
@@ -488,7 +463,7 @@ ULONG SDViewDumpAceList(
                 szAceType[0] = L'0';
                 szAceType[1] = L'x';
                 szAceType[2] = 0;
-                ultohex((ULONG)aceList.Header->AceType, &szAceType[2]);
+                ultohex((ULONG)aceHeader->AceType, &szAceType[2]);
                 lpAceType = (LPWSTR)&szAceType;
                 break;
             }
@@ -545,7 +520,7 @@ ULONG SDViewDumpAceList(
 
             RtlFreeUnicodeString(&stringSid);
 
-        } while (SDViewAdvanceAceList(&aceList.ListRef, AclEnd) && (--nCount));
+        }
 
     }
     __finally {
@@ -573,8 +548,6 @@ ULONG SDViewDumpAcl(
     _In_ PVOID CallbackContext
 )
 {
-    PVOID firstAce = NULL;
-
     if (Acl == NULL) {
         return 0;
     }
@@ -583,19 +556,11 @@ ULONG SDViewDumpAcl(
         return 0;
     }
 
-    if (NT_SUCCESS(RtlGetAce(Acl, 0, &firstAce))) {
-
-        return SDViewDumpAceList(Context,
-            Acl->AceCount,
-            firstAce,
-            (PBYTE)Acl + Acl->AclSize,
-            PolicyHandle,
-            OutputCallback,
-            CallbackContext);
-
-    }
-
-    return 0;
+    return SDViewDumpAceList(Context,
+        Acl,
+        PolicyHandle,
+        OutputCallback,
+        CallbackContext);
 }
 
 /*

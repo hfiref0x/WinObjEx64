@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        17 Dec 2026
+*  DATE:        19 Dec 2026
 *
 * THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF
 * ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED
@@ -4088,6 +4088,7 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpObCallbacks)
     LPWSTR lpAltitudeBuffer;
     SIZE_T altitudeSize = 0;
     LIST_ENTRY listEntry;
+    UNICODE_STRING altitudeString;
     OB_CALLBACK_CONTEXT_BLOCK callbackEntry;
     OB_REGISTRATION regEntry;
     HTREEITEM rootItem;
@@ -4136,20 +4137,14 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpObCallbacks)
             (PVOID)&regEntry,
             sizeof(OB_REGISTRATION)))
         {
-            altitudeSize = (SIZE_T)regEntry.Altitude.Length + sizeof(UNICODE_NULL);
-            lpAltitudeBuffer = (LPWSTR)supHeapAlloc(altitudeSize);
-            if (lpAltitudeBuffer) {
-                if (kdReadSystemMemory((ULONG_PTR)regEntry.Altitude.Buffer,
-                    (PVOID)lpAltitudeBuffer,
-                    regEntry.Altitude.Length))
-                {
-                    lpAltitudeBuffer[regEntry.Altitude.Length / sizeof(WCHAR)] = UNICODE_NULL;
-                }
-                else {
-                    supHeapFree(lpAltitudeBuffer);
-                    lpAltitudeBuffer = NULL;
-                    altitudeSize = 0;
-                }
+            if (supReadUnicodeStringFromKernel(__FUNCTIONW__,
+                g_obexHeap,
+                (ULONG_PTR)regEntry.Altitude.Buffer,
+                regEntry.Altitude.Length,
+                &altitudeString))
+            {
+                lpAltitudeBuffer = altitudeString.Buffer;
+                altitudeSize = altitudeString.MaximumLength;
             }
         }
 
@@ -4519,30 +4514,31 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpIoFsRegistrationCallbacks)
 OBEX_DISPLAYCALLBACK_ROUTINE(DumpIoFileSystemCallbacks)
 {
     BOOL bNeedFree;
-    SIZE_T GuardIter = 0;
-    LIST_ENTRY ListEntry, NextEntry;
-    ULONG_PTR ListHead = KernelVariableAddress;
-    ULONG_PTR DeviceObjectAddress = 0, BaseAddress = 0;
-    DEVICE_OBJECT DeviceObject;
-    DRIVER_OBJECT DriverObject;
+    SIZE_T guardIter = 0;
+    LIST_ENTRY listEntry, nextEntry;
+    ULONG_PTR listHead = KernelVariableAddress;
+    ULONG_PTR deviceObjectAddress = 0, baseAddress = 0;
+    DEVICE_OBJECT deviceObject;
+    DRIVER_OBJECT driverObject;
+    UNICODE_STRING driverName;
     LPWSTR lpType;
-    HTREEITEM RootItem;
+    HTREEITEM rootItem;
 
     //
     // Add callback root entry to the treelist.
     //
-    RootItem = AddRootEntryToList(TreeList, CallbackType);
-    if (RootItem == 0)
+    rootItem = AddRootEntryToList(TreeList, CallbackType);
+    if (rootItem == 0)
         return;
 
-    ListEntry.Flink = ListEntry.Blink = NULL;
+    listEntry.Flink = listEntry.Blink = NULL;
 
     //
     // Read head.
     //
     if (!kdReadSystemMemory(
-        ListHead,
-        &ListEntry,
+        listHead,
+        &listEntry,
         sizeof(LIST_ENTRY)))
     {
         return;
@@ -4551,18 +4547,18 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpIoFileSystemCallbacks)
     //
     // Walk list entries.
     //
-    while ((ULONG_PTR)ListEntry.Flink != ListHead) {
-        LIST_ITERATION_GUARD(GuardIter);
-        RtlSecureZeroMemory(&DeviceObject, sizeof(DeviceObject));
+    while ((ULONG_PTR)listEntry.Flink != listHead) {
+        LIST_ITERATION_GUARD(guardIter);
+        RtlSecureZeroMemory(&deviceObject, sizeof(deviceObject));
 
-        DeviceObjectAddress = (ULONG_PTR)ListEntry.Flink - FIELD_OFFSET(DEVICE_OBJECT, Queue);
+        deviceObjectAddress = (ULONG_PTR)listEntry.Flink - FIELD_OFFSET(DEVICE_OBJECT, Queue);
 
         //
         // Read DEVICE_OBJECT.
         //
-        if (!kdReadSystemMemory(DeviceObjectAddress,
-            &DeviceObject,
-            sizeof(DeviceObject)))
+        if (!kdReadSystemMemory(deviceObjectAddress,
+            &deviceObject,
+            sizeof(deviceObject)))
         {
             break;
         }
@@ -4571,23 +4567,23 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpIoFileSystemCallbacks)
         // Additional info column default text.
         //
         lpType = TEXT("PDEVICE_OBJECT");
-        BaseAddress = DeviceObjectAddress;
+        baseAddress = deviceObjectAddress;
         bNeedFree = FALSE;
 
         //
         // Read DRIVER_OBJECT.
         //
-        RtlSecureZeroMemory(&DriverObject, sizeof(DriverObject));
-        if (kdReadSystemMemory((ULONG_PTR)DeviceObject.DriverObject,
-            &DriverObject,
-            sizeof(DriverObject)))
+        RtlSecureZeroMemory(&driverObject, sizeof(driverObject));
+        if (kdReadSystemMemory((ULONG_PTR)deviceObject.DriverObject,
+            &driverObject,
+            sizeof(driverObject)))
         {
             //
             // Determinate address to display.
             //
-            BaseAddress = (ULONG_PTR)DriverObject.DriverInit;
-            if (BaseAddress == 0) {
-                BaseAddress = (ULONG_PTR)DriverObject.DriverStart;
+            baseAddress = (ULONG_PTR)driverObject.DriverInit;
+            if (baseAddress == 0) {
+                baseAddress = (ULONG_PTR)driverObject.DriverStart;
             }
 
             lpType = NULL;
@@ -4595,28 +4591,25 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpIoFileSystemCallbacks)
             //
             // Read DRIVER_OBJECT name.
             //
-            if (DriverObject.DriverName.Length &&
-                DriverObject.DriverName.MaximumLength &&
-                DriverObject.DriverName.Buffer)
+            if (driverObject.DriverName.Length &&
+                driverObject.DriverName.MaximumLength &&
+                driverObject.DriverName.Buffer)
             {
-                lpType = (LPWSTR)supHeapAlloc((SIZE_T)DriverObject.DriverName.Length + sizeof(UNICODE_NULL));
-                if (lpType) {
+                if (supReadUnicodeStringFromKernel(__FUNCTIONW__,
+                    g_obexHeap,
+                    (ULONG_PTR)driverObject.DriverName.Buffer,
+                    driverObject.DriverName.Length,
+                    &driverName))
+                {
+                    lpType = driverName.Buffer;
                     bNeedFree = TRUE;
-                    if (!kdReadSystemMemory((ULONG_PTR)DriverObject.DriverName.Buffer,
-                        lpType,
-                        (ULONG)DriverObject.DriverName.Length))
-                    {
-                        supHeapFree(lpType);
-                        lpType = NULL;
-                        bNeedFree = FALSE;
-                    }
                 }
             }
         }
 
         AddEntryToList(TreeList,
-            RootItem,
-            BaseAddress,
+            rootItem,
+            baseAddress,
             lpType, //PDEVICE_OBJECT or DRIVER_OBJECT.DriverName
             Modules);
 
@@ -4626,17 +4619,17 @@ OBEX_DISPLAYCALLBACK_ROUTINE(DumpIoFileSystemCallbacks)
         //
         // Next ListEntry.
         //
-        NextEntry.Blink = NextEntry.Flink = NULL;
+        nextEntry.Blink = nextEntry.Flink = NULL;
 
         if (!kdReadSystemMemory(
-            (ULONG_PTR)ListEntry.Flink,
-            &NextEntry,
+            (ULONG_PTR)listEntry.Flink,
+            &nextEntry,
             sizeof(LIST_ENTRY)))
         {
             break;
         }
 
-        if (!SET_NEXT_FLINK_CHECK(ListEntry, NextEntry.Flink, "IoFileSystemCallbacks NULL Flink"))
+        if (!SET_NEXT_FLINK_CHECK(listEntry, nextEntry.Flink, "IoFileSystemCallbacks NULL Flink"))
             break;
     }
 }

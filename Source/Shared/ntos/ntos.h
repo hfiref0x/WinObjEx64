@@ -5,9 +5,9 @@
 *
 *  TITLE:       NTOS.H
 *
-*  VERSION:     1.254
+*  VERSION:     1.255
 *
-*  DATE:        13 Dec 2026
+*  DATE:        19 Dec 2026
 *
 *  Common header file for the ntos API functions and definitions.
 *
@@ -11420,7 +11420,7 @@ NTSYSAPI
 PRTL_DEBUG_INFORMATION
 NTAPI
 RtlCreateQueryDebugBuffer(
-    _In_opt_ ULONG MaximumCommit,
+    _In_ ULONG MaximumCommit,
     _In_ BOOLEAN UseEventPair);
 
 NTSYSAPI

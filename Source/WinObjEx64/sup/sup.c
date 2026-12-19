@@ -689,7 +689,7 @@ VOID supShowHelp(
         dwSize = GetSystemDirectoryW(szOcxPath, RTL_NUMBER_OF(szOcxPath));
         if (dwSize == 0 ||
             dwSize >= RTL_NUMBER_OF(szOcxPath) ||
-            dwSize + 1 + RTL_NUMBER_OF(HHCTRLOCX) > RTL_NUMBER_OF(szOcxPath))
+            (SIZE_T)dwSize + 1 + RTL_NUMBER_OF(HHCTRLOCX) > RTL_NUMBER_OF(szOcxPath))
         {
             MessageBox(ParentWindow, TEXT("Could not load HTML Help library"), NULL, MB_ICONERROR);
             return;
@@ -769,6 +769,61 @@ HICON supGetMainIcon(
         FreeLibrary(hModule);
     }
     return pin.hIcon;
+}
+
+/*
+* supReadUnicodeStringFromKernel
+*
+* Purpose:
+*
+* Read UNICODE_STRING data from kernel memory to newly allocated heap buffer.
+*
+* On success OutputString Buffer points to allocated null-terminated string,
+* Length is string length in bytes, MaximumLength includes UNICODE_NULL.
+*
+* Note: Use supFreeUnicodeString/supHeapFree to release allocated memory.
+*
+*/
+_Success_(return != FALSE)
+BOOL supReadUnicodeStringFromKernel(
+    _In_opt_ LPCWSTR CallerFunction,
+    _In_ HANDLE HeapHandle,
+    _In_ ULONG_PTR KernelAddress,
+    _In_ ULONG StringLength,
+    _Out_ PUNICODE_STRING OutputString
+)
+{
+    PWSTR stringBuffer;
+    ULONG memIO;
+
+    RtlInitEmptyUnicodeString(OutputString, NULL, 0);
+
+    if (StringLength > UNICODE_STRING_MAX_BYTES - sizeof(UNICODE_NULL))
+        return FALSE;
+
+    memIO = StringLength + sizeof(UNICODE_NULL);
+
+    stringBuffer = (PWSTR)supHeapAllocEx(HeapHandle, memIO);
+    if (stringBuffer == NULL)
+        return FALSE;
+
+    if (!kdReadSystemMemory2(CallerFunction,
+        KernelAddress,
+        stringBuffer,
+        StringLength,
+        NULL))
+    {
+        supHeapFreeEx(HeapHandle, stringBuffer);
+        return FALSE;
+    }
+
+    stringBuffer[StringLength / sizeof(WCHAR)] = UNICODE_NULL;
+
+    OutputString->Buffer = stringBuffer;
+    OutputString->Length = (USHORT)StringLength;
+    OutputString->MaximumLength = (USHORT)memIO;
+
+    return TRUE;
 }
 
 /*
@@ -852,19 +907,17 @@ BOOL supDuplicateUnicodeString(
 }
 
 /*
-* supCreateObjectPathFromElements
+* supxBuildObjectPath
 *
 * Purpose:
 *
 * Build object path with provided directory and name.
 *
-* Note: Use supFreeDuplicatedUnicodeString to release allocated memory.
-*
 */
 _Success_(return != FALSE)
-BOOL supCreateObjectPathFromElements(
-    _In_ PUNICODE_STRING ObjectName,
+BOOL supxBuildObjectPath(
     _In_ PUNICODE_STRING DirectoryName,
+    _In_ PUNICODE_STRING ObjectName,
     _Out_ PUNICODE_STRING ObjectPath,
     _In_ BOOLEAN NullTerminate
 )
@@ -873,15 +926,6 @@ BOOL supCreateObjectPathFromElements(
     PWSTR nameBuffer, string = NULL;
     ULONG memIO;
     USHORT bufferLength;
-
-    //
-    // Must be valid strings.
-    //
-    if (ObjectName->Length == 0 ||
-        DirectoryName->Length == 0)
-    {
-        return FALSE;
-    }
 
     bIsRootDirectory = supIsRootDirectory(DirectoryName);
     memIO = ObjectName->Length + DirectoryName->Length;
@@ -892,6 +936,9 @@ BOOL supCreateObjectPathFromElements(
     if (NullTerminate)
         memIO += sizeof(UNICODE_NULL);
 
+    //
+    // Reject too long paths, UNICODE_STRING Length fields are USHORT values.
+    //
     if (memIO > UNICODE_STRING_MAX_BYTES)
         return FALSE;
 
@@ -932,6 +979,39 @@ BOOL supCreateObjectPathFromElements(
 }
 
 /*
+* supCreateObjectPathFromElements
+*
+* Purpose:
+*
+* Build object path with provided directory and name.
+*
+* Note: Use supFreeDuplicatedUnicodeString to release allocated memory.
+*
+*/
+_Success_(return != FALSE)
+BOOL supCreateObjectPathFromElements(
+    _In_ PUNICODE_STRING ObjectName,
+    _In_ PUNICODE_STRING DirectoryName,
+    _Out_ PUNICODE_STRING ObjectPath,
+    _In_ BOOLEAN NullTerminate
+)
+{
+    //
+    // Must be valid strings.
+    //
+    if (ObjectName->Length == 0 ||
+        +DirectoryName->Length == 0)
+    {
+        return FALSE;
+    }
+
+    return supxBuildObjectPath(DirectoryName,
+        ObjectName,
+        ObjectPath,
+        NullTerminate);
+}
+
+/*
 * supCreateObjectPathFromCurrentPath
 *
 * Purpose:
@@ -946,10 +1026,7 @@ BOOL supCreateObjectPathFromCurrentPath(
     _In_ BOOLEAN NullTerminate
 )
 {
-    USHORT bufferLength;
-    BOOL bResult = FALSE, bIsRootDirectory;
-    PWSTR nameBuffer, string = NULL;
-    ULONG memIO;
+    BOOL bResult = FALSE;
     UNICODE_STRING currentPath;
 
     if (ObjectName->Length == 0)
@@ -965,52 +1042,10 @@ BOOL supCreateObjectPathFromCurrentPath(
     if (!supGetCurrentObjectPath(TRUE, &currentPath))
         return FALSE;
 
-    bIsRootDirectory = supIsRootDirectory(&currentPath);
-
-    memIO = ObjectName->Length + currentPath.Length;
-
-    if (!bIsRootDirectory)
-        memIO += OBJ_NAME_PATH_SEPARATOR_SIZE;
-
-    if (NullTerminate)
-        memIO += sizeof(UNICODE_NULL);
-
-    //
-    // Reject too long paths, UNICODE_STRING Length fields are USHORT values.
-    //
-    if (memIO > UNICODE_STRING_MAX_BYTES) {
-        supFreeDuplicatedUnicodeString(g_obexHeap, &currentPath, FALSE);
-        return FALSE;
-    }
-
-    nameBuffer = (PWSTR)supHeapAlloc(memIO);
-    string = nameBuffer;
-
-    if (string) {
-
-        RtlCopyMemory(string, currentPath.Buffer, currentPath.Length);
-        string = (PWSTR)RtlOffsetToPointer(string, currentPath.Length);
-
-        if (!bIsRootDirectory)
-            *string++ = OBJ_NAME_PATH_SEPARATOR;
-
-        RtlCopyMemory(string, ObjectName->Buffer, ObjectName->Length);
-        string = (PWSTR)RtlOffsetToPointer(string, ObjectName->Length);
-
-        if (NullTerminate)
-            *string++ = UNICODE_NULL;
-
-        bResult = TRUE;
-    }
-
-    bufferLength = (USHORT)((ULONG_PTR)string - (ULONG_PTR)nameBuffer);
-    ObjectPath->Buffer = nameBuffer;
-    if (NullTerminate)
-        ObjectPath->Length = (USHORT)(bufferLength - sizeof(UNICODE_NULL));
-    else
-        ObjectPath->Length = (USHORT)bufferLength;
-
-    ObjectPath->MaximumLength = (USHORT)memIO;
+    bResult = supxBuildObjectPath(&currentPath,
+        ObjectName,
+        ObjectPath,
+        NullTerminate);
 
     supFreeDuplicatedUnicodeString(g_obexHeap, &currentPath, FALSE);
     return bResult;

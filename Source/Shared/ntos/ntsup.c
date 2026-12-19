@@ -1183,7 +1183,7 @@ BOOL ntsupStrToUInt64A(
         if (!ntsupIsDigitA(*String))
             return FALSE;
 
-        digit = (ULONGLONG)(*String - '0');
+        digit = (ULONGLONG)(*String) - (ULONGLONG)'0';
 
         if (result > (ULLONG_MAX - digit) / 10)
             return FALSE;

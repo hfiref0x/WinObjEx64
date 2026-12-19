@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        18 Dec 2026
+*  DATE:        19 Dec 2026
 *
 *  MINIMUM SUPPORTED OS WINDOWS 7
 *
@@ -2392,39 +2392,28 @@ BOOL ObpDumpNameElement(
     _Out_ PSIZE_T ElementLength
 )
 {
-    USHORT nameLength;
-    LPWSTR stringBuffer;
     UNICODE_STRING element;
 
     *ElementLength = 0;
 
-    nameLength = NameInformation->Name.Length;
-    if (nameLength == 0)
+    if (NameInformation->Name.Length == 0)
         return FALSE;
 
-    stringBuffer = (LPWSTR)supHeapAlloc(nameLength + sizeof(UNICODE_NULL));
-    if (stringBuffer == NULL) {
-        return FALSE;
-    }
-
-    if (!kdReadSystemMemory((ULONG_PTR)NameInformation->Name.Buffer,
-        stringBuffer,
-        nameLength))
+    if (!supReadUnicodeStringFromKernel(__FUNCTIONW__,
+        g_obexHeap,
+        (ULONG_PTR)NameInformation->Name.Buffer,
+        NameInformation->Name.Length,
+        &element))
     {
-        supHeapFree(stringBuffer);
         return FALSE;
     }
-
-    element.Buffer = stringBuffer;
-    element.Length = nameLength;
-    element.MaximumLength = nameLength + sizeof(UNICODE_NULL);
 
     if (!ObpAddNameElementEntry(ListHead, &element)) {
-        supHeapFree(stringBuffer);
+        supHeapFree(element.Buffer);
         return FALSE;
     }
 
-    *ElementLength = nameLength;
+    *ElementLength = element.Length;
 
     return TRUE;
 }
@@ -2801,6 +2790,65 @@ PVOID kdQueryIopInvalidDeviceRequest(
 }
 
 /*
+* kdReportErrorInternal
+*
+* Purpose:
+*
+* Format and log error entry, output format depends on optional parameters.
+*
+* ErrorMessage - plain function error, no kernel address involved.
+* Iosb         - driver read error with status information.
+* Both NULL    - driver read error without status information.
+*
+*/
+VOID kdReportErrorInternal(
+    _In_ LPCWSTR FunctionName,
+    _In_opt_ LPCWSTR ErrorMessage,
+    _In_ ULONG_PTR KernelAddress,
+    _In_ ULONG InputBufferLength,
+    _In_ NTSTATUS Status,
+    _In_opt_ PIO_STATUS_BLOCK Iosb
+)
+{
+    WCHAR szBuffer[WOBJ_MAX_MESSAGE];
+
+    if (ErrorMessage) {
+
+        RtlStringCchPrintfSecure(szBuffer,
+            ARRAYSIZE(szBuffer),
+            TEXT("%ws, %ws"),
+            FunctionName, ErrorMessage);
+
+    }
+    else if (Iosb) {
+
+        RtlStringCchPrintfSecure(szBuffer,
+            RTL_NUMBER_OF(szBuffer),
+            TEXT("%ws 0x%lX, read at 0x%llX, Iosb(0x%lX, 0x%lX), InputBufferLength 0x%lX"),
+            FunctionName,
+            Status,
+            KernelAddress,
+            Iosb->Status,
+            Iosb->Information,
+            InputBufferLength);
+
+    }
+    else {
+
+        RtlStringCchPrintfSecure(szBuffer,
+            ARRAYSIZE(szBuffer),
+            TEXT("%ws read at 0x%llX, InputBufferLength 0x%lX"),
+            FunctionName,
+            KernelAddress,
+            InputBufferLength);
+
+    }
+
+    logAdd(EntryTypeError,
+        szBuffer);
+}
+
+/*
 * kdReportErrorByFunction
 *
 * Purpose:
@@ -2813,15 +2861,12 @@ VOID kdReportErrorByFunction(
     _In_ LPCWSTR ErrorMessage
 )
 {
-    WCHAR szBuffer[WOBJ_MAX_MESSAGE];
-
-    RtlStringCchPrintfSecure(szBuffer,
-        ARRAYSIZE(szBuffer),
-        TEXT("%ws, %ws"),
-        FunctionName, ErrorMessage);
-
-    logAdd(EntryTypeError,
-        szBuffer);
+    kdReportErrorInternal(FunctionName,
+        ErrorMessage,
+        0,
+        0,
+        STATUS_SUCCESS,
+        NULL);
 }
 
 /*
@@ -2838,17 +2883,12 @@ VOID kdReportReadErrorSimple(
     _In_ ULONG InputBufferLength
 )
 {
-    WCHAR szBuffer[512];
-
-    RtlStringCchPrintfSecure(szBuffer,
-        ARRAYSIZE(szBuffer),
-        TEXT("%ws read at 0x%llX, InputBufferLength 0x%lX"),
-        FunctionName,
+    kdReportErrorInternal(FunctionName,
+        NULL,
         KernelAddress,
-        InputBufferLength);
-
-    logAdd(EntryTypeError,
-        szBuffer);
+        InputBufferLength,
+        STATUS_SUCCESS,
+        NULL);
 }
 
 /*
@@ -2867,20 +2907,12 @@ VOID kdReportReadError(
     _In_ PIO_STATUS_BLOCK Iosb
 )
 {
-    WCHAR szBuffer[512];
-
-    RtlStringCchPrintfSecure(szBuffer,
-        RTL_NUMBER_OF(szBuffer),
-        TEXT("%ws 0x%lX, read at 0x%llX, Iosb(0x%lX, 0x%lX), InputBufferLength 0x%lX"),
-        FunctionName,
-        Status,
+    kdReportErrorInternal(FunctionName,
+        NULL,
         KernelAddress,
-        Iosb->Status,
-        Iosb->Information,
-        InputBufferLength);
-
-    logAdd(EntryTypeError,
-        szBuffer);
+        InputBufferLength,
+        Status,
+        Iosb);
 }
 
 /*

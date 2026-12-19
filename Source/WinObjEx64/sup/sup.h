@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        16 Nov 2026
+*  DATE:        19 Dec 2026
 *
 *  Common header file for the program support routines.
 *
@@ -556,6 +556,14 @@ BOOL supDuplicateUnicodeString(
     _In_ HANDLE HeapHandle,
     _Out_ PUNICODE_STRING DestinationString,
     _In_ PUNICODE_STRING SourceString);
+
+_Success_(return != FALSE)
+BOOL supReadUnicodeStringFromKernel(
+    _In_opt_ LPCWSTR CallerFunction,
+    _In_ HANDLE HeapHandle,
+    _In_ ULONG_PTR KernelAddress,
+    _In_ ULONG StringLength,
+    _Out_ PUNICODE_STRING OutputString);
 
 _Success_(return != FALSE)
 BOOL supCreateObjectPathFromElements(

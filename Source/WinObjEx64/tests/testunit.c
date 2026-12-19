@@ -6,7 +6,7 @@
 *
 *  VERSION:     2.12
 *
-*  DATE:        16 Nov 2026
+*  DATE:        19 Dec 2026
 *
 *  Test code used while debug.
 *
@@ -59,213 +59,11 @@ static BOOL  g_RegVerbose = TRUE;
     } \
 } while (0)
 
-static BOOL CreateNestedKey(
-    _In_ LPCWSTR SubPath
-)
-{
-    LONG    lRet;
-    HKEY    hKey = NULL;
-    DWORD   disposition = 0;
-
-    lRet = RegCreateKeyExW(HKEY_CURRENT_USER,
-        SubPath,
-        0,
-        NULL,
-        REG_OPTION_NON_VOLATILE,
-        KEY_WRITE | KEY_READ,
-        NULL,
-        &hKey,
-        &disposition);
-
-    if (hKey) RegCloseKey(hKey);
-    return (lRet == ERROR_SUCCESS);
-}
-
-static BOOL KeyExists(
-    _In_ HKEY Root,
-    _In_ LPCWSTR SubPath
-)
-{
-    HKEY hKey = NULL;
-    LONG lRet;
-
-    lRet = RegOpenKeyExW(Root, SubPath, 0, KEY_READ, &hKey);
-    if (lRet == ERROR_SUCCESS) {
-        RegCloseKey(hKey);
-        return TRUE;
-    }
-    return FALSE;
-}
-
-static BOOL CreateValueUnderKey(
-    _In_ LPCWSTR SubPath,
-    _In_ LPCWSTR ValueName,
-    _In_ LPCWSTR Data
-)
-{
-    HKEY hKey = NULL;
-    LONG lRet;
-    lRet = RegOpenKeyExW(HKEY_CURRENT_USER, SubPath, 0, KEY_SET_VALUE, &hKey);
-    if (lRet != ERROR_SUCCESS) {
-        if (!CreateNestedKey(SubPath))
-            return FALSE;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, SubPath, 0, KEY_SET_VALUE, &hKey) != ERROR_SUCCESS)
-            return FALSE;
-    }
-    lRet = RegSetValueExW(hKey, ValueName, 0, REG_SZ, (const BYTE*)Data, (DWORD)((wcslen(Data) + 1) * sizeof(WCHAR)));
-    RegCloseKey(hKey);
-    return (lRet == ERROR_SUCCESS);
-}
-
-static VOID CleanupTestRoot(
-    _In_ LPCWSTR RootSubKey
-)
-{
-    supRegDeleteKeyTree(HKEY_CURRENT_USER, (LPWSTR)RootSubKey);
-}
-
 /*
- * Test cases
- */
+*  Test cases
+*/
 
-static VOID Test_RegDeleteKeyTree_Simple(VOID)
-{
-    const WCHAR* root = L"Software\\WinObjEx64Test\\RegTreeTest";
-    const WCHAR* deep = L"Software\\WinObjEx64Test\\RegTreeTest\\A\\B\\C";
-    BOOL created;
-    BOOL removed;
-    BOOL exists;
-
-    CleanupTestRoot(root);
-
-    created = CreateNestedKey(deep);
-    REG_TEST_ASSERT(created);
-
-    REG_TEST_ASSERT(CreateValueUnderKey(deep, L"v", L"data"));
-
-    removed = supRegDeleteKeyTree(HKEY_CURRENT_USER, (LPWSTR)root);
-    REG_TEST_ASSERT(removed);
-
-    exists = KeyExists(HKEY_CURRENT_USER, root);
-    REG_TEST_ASSERT(!exists);
-}
-
-static VOID Test_RegDeleteKeyTree_NonExistent(VOID)
-{
-    const WCHAR* root = L"Software\\WinObjEx64Test\\RegTreeTest_NonExist";
-    BOOL removed;
-
-    CleanupTestRoot(root);
-
-    removed = supRegDeleteKeyTree(HKEY_CURRENT_USER, (LPWSTR)root);
-    REG_TEST_ASSERT(removed);
-}
-
-static VOID Test_RegDeleteKeyTree_TrailingSlash(VOID)
-{
-    const WCHAR* root = L"Software\\WinObjEx64Test\\RegTreeTrail";
-    const WCHAR* rootWithSlash = L"Software\\WinObjEx64Test\\RegTreeTrail\\";
-    const WCHAR* deep = L"Software\\WinObjEx64Test\\RegTreeTrail\\X\\Y";
-    BOOL created;
-    BOOL removed;
-    BOOL exists;
-
-    CleanupTestRoot(root);
-
-    created = CreateNestedKey(deep);
-    REG_TEST_ASSERT(created);
-    REG_TEST_ASSERT(CreateValueUnderKey(deep, L"v", L"vdata"));
-
-    removed = supRegDeleteKeyTree(HKEY_CURRENT_USER, (LPWSTR)rootWithSlash);
-    REG_TEST_ASSERT(removed);
-
-    exists = KeyExists(HKEY_CURRENT_USER, root);
-    REG_TEST_ASSERT(!exists);
-}
-
-static VOID Test_RegDeleteKeyTree_DeepNested(VOID)
-{
-    const WCHAR* base = L"Software\\WinObjEx64Test\\RegTreeDeep";
-    WCHAR path[512];
-    int i, depth = 20; // deep but within buffer
-    BOOL created;
-    BOOL removed;
-    BOOL exists;
-
-    CleanupTestRoot(base);
-
-    _strcpy(path, base);
-    for (i = 0; i < depth; ++i) {
-        _strcat(path, L"\\L");
-        // add index to ensure unique names if needed
-        // append small numeric suffix
-        WCHAR numbuf[8];
-        RtlStringCchPrintfSecure(numbuf, RTL_NUMBER_OF(numbuf), L"%d", i);
-        _strcat(path, numbuf);
-    }
-
-    created = CreateNestedKey(path);
-    REG_TEST_ASSERT(created);
-    REG_TEST_ASSERT(CreateValueUnderKey(path, L"v", L"d"));
-
-    removed = supRegDeleteKeyTree(HKEY_CURRENT_USER, (LPWSTR)base);
-    REG_TEST_ASSERT(removed);
-
-    exists = KeyExists(HKEY_CURRENT_USER, base);
-    REG_TEST_ASSERT(!exists);
-}
-
-static VOID Test_RegDeleteKeyTree_ReadOnlyParent(VOID)
-{
-    const WCHAR* parent = L"Software\\WinObjEx64Test";
-    const WCHAR* child = L"Software\\WinObjEx64Test\\RegTreeReadOnly";
-    HKEY hParent = NULL;
-    BOOL exists;
-
-    CleanupTestRoot(child);
-    REG_TEST_ASSERT(CreateNestedKey(child));
-    
-    if (RegOpenKeyEx(HKEY_CURRENT_USER, parent, 0, KEY_READ, &hParent) != ERROR_SUCCESS) {
-        REG_TEST_ASSERT(FALSE);
-        CleanupTestRoot(child);
-        return;
-    }
-    
-    REG_TEST_ASSERT(!supRegDeleteKeyTree(hParent, L"RegTreeReadOnly"));
-    RegCloseKey(hParent);
-    exists = KeyExists(HKEY_CURRENT_USER, child);
-    REG_TEST_ASSERT(exists);
-    CleanupTestRoot(child);
-}
-
-VOID Test_RegDeleteKeyTree(VOID)
-{
-    g_RegFailCount = 0;
-
-    Test_RegDeleteKeyTree_Simple();
-    Test_RegDeleteKeyTree_NonExistent();
-    Test_RegDeleteKeyTree_TrailingSlash();
-    Test_RegDeleteKeyTree_DeepNested();
-    Test_RegDeleteKeyTree_ReadOnlyParent();
-
-    if (g_RegVerbose) {
-        if (g_RegFailCount == 0) {
-            DbgPrint("[TEST] supRegDeleteKeyTree PASSED.\n");
-        }
-        else {
-            DbgPrint("[TEST] supRegDeleteKeyTree %lu tests FAILED.\n", g_RegFailCount);
-        }
-    }
-
-    // ensure cleanup of any leftover keys
-    CleanupTestRoot(L"Software\\WinObjEx64Test\\RegTreeTest");
-    CleanupTestRoot(L"Software\\WinObjEx64Test\\RegTreeTrail");
-    CleanupTestRoot(L"Software\\WinObjEx64Test\\RegTreeDeep");
-    CleanupTestRoot(L"Software\\WinObjEx64Test\\RegTreeTest_NonExist");
-    CleanupTestRoot(L"Software\\WinObjEx64Test\\RegTreeReadOnly");
-}
-
-static VOID Test_AppendDirectoryPath(VOID)
+VOID Test_AppendDirectoryPath(VOID)
 {
     BOOLEAN result;
     PWSTR longName;
@@ -310,6 +108,8 @@ static VOID Test_AppendDirectoryPath(VOID)
     }
 
     supHeapFree(longName);
+    if (g_RegFailCount == 0)
+        DbgPrint("[TEST] AppendDirectoryPath SUCCESS\r\n");
 }
 
 HANDLE TestGetPortHandle()
@@ -1616,6 +1416,90 @@ VOID TestDefineDosDevice()
     DefineDosDevice(DDD_RAW_TARGET_PATH, L"hfiref0x", L"hfiref0x");
 }
 
+NTSTATUS CallDriver(
+    _In_ HANDLE DeviceHandle,
+    _In_ ULONG IoControlCode,
+    _In_opt_ PVOID InputBuffer,
+    _In_ ULONG InputBufferLength,
+    _In_opt_ PVOID OutputBuffer,
+    _In_ ULONG OutputBufferLength)
+{
+    IO_STATUS_BLOCK ioStatus;
+
+    return NtDeviceIoControlFile(DeviceHandle,
+        NULL,
+        NULL,
+        NULL,
+        &ioStatus,
+        IoControlCode,
+        InputBuffer,
+        InputBufferLength,
+        OutputBuffer,
+        OutputBufferLength);
+
+}
+
+typedef struct _CALL_DRV {
+    ULONG Value1;
+    ULONG Value2;
+    HANDLE Pid1;
+    HANDLE Pid2;
+    BYTE Spare[392];
+} CALL_DRV, * PCALL_DRV;
+
+VOID Test_ObCallback()
+{
+    NTSTATUS ntStatus;
+
+    OutputDebugString(L"[TEST] WARNING, ObCallback registration test, use with CAUTION\r\n");
+
+    //
+    // Use IoBit trash as test platform.
+    //
+    HANDLE deviceHandle = CreateFile(TEXT("\\\\.\\ImfObCallback"),
+        GENERIC_READ | GENERIC_WRITE,
+        0,
+        NULL,
+        OPEN_EXISTING,
+        0,
+        NULL);
+
+    if (deviceHandle == INVALID_HANDLE_VALUE) {
+        OutputDebugString(L"[TEST] Unable to open test device\r\n");
+    }
+    else {
+        OutputDebugString(L"[TEST] ImfObCallback device opened\r\n");
+    }
+
+    //
+    // Protect ourself.
+    //
+    CALL_DRV request;
+    DWORD procId1 = GetCurrentProcessId(), procId2;
+
+    GetWindowThreadProcessId(GetDesktopWindow(), &procId2); //anything else
+
+    RtlZeroMemory(&request, sizeof(request));
+
+    request.Pid1 = UlongToHandle(procId1);
+    request.Pid2 = UlongToHandle(procId2);
+
+    ntStatus = CallDriver(deviceHandle,
+        0x222008,
+        &request,
+        sizeof(request),
+        NULL,
+        0);
+
+    if (NT_SUCCESS(ntStatus)) {
+        OutputDebugString(L"[TEST] ObCallback registered, try to kill me\r\n");
+    }
+    else {
+        OutputDebugString(L"[TEST] Error registering ObCallback \r\n");
+    }
+    CloseHandle(deviceHandle);
+}
+
 VOID TestStart(
     VOID
 )
@@ -1630,7 +1514,7 @@ VOID TestStart(
     //TestSectionControlArea();
     //TestSymbols();
     //TestSectionImage();
-    TestShadowDirectory();
+    //TestShadowDirectory();
     //TestPsObjectSecurity();
     //TestLicenseCache();
     TestApiSetResolve();
@@ -1647,9 +1531,9 @@ VOID TestStart(
     //TestSessions();
     //TestThread();
     PreHashTypes();
+    //Test_ObCallback();
     //TestJob();
     //TestDefineDosDevice();
-    //Test_RegDeleteKeyTree();
 }
 
 VOID TestStop(
